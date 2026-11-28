@@ -206,7 +206,7 @@ project_script_repo_set(project_id, url, branch)
 | 磁盘 | 目录 `tests/<requirement_id>/` | 同名 `.py` 实现与 `.yaml` 原文快照 |
 | 列表工具 | `case_list` / `requirement_list` 返回已登记需求的 id、名称、链接 | 用来知道「测哪块、原文在哪」 |
 
-流程：`requirement_save` → `analyze-test-case` 读取完整原文并固定快照 → 编写可复用 Python 用例。
+流程：`brief-test` 锁定环境、测试端和本次范围 → `requirement_save` → `analyze-test-case` 读取完整原文并固定快照 → 编写可复用 Python 用例。
 **列表接口不提供用例步骤正文**；原文保存在同名 sidecar，脚本用 source_ref 关联。执行 Scout 保存本次快照与完整记录，Nexus 保存任务和状态索引。
 
 ---
@@ -220,5 +220,5 @@ project_script_repo_set(project_id, url, branch)
 - [ ] `repo_apps_get` 能看到应用身份字段
 - [ ] 本地工作副本的 `git remote` 就是该项目绑定的脚本仓
 
-之后：`analyze-test-case` → `write-test-cases` → `check-test-cases` → `run-test-cases`。
+之后：`brief-test` → `analyze-test-case` → `write-test-cases` → `check-test-cases` → `run-test-cases`。
 技能更新见 `update-skills`。

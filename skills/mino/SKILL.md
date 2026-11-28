@@ -16,6 +16,8 @@ Agent 根据用户当前目标判断，不因提到 Mino、调用一次 MCP、�
 
 测试任务先读[测试质量、缺口求助与逐条回执](references/execution-discipline.md)：缺口立即查证或问人，不编账号、不改原文预期；正式终态逐条在可见对话回执，调试/准备不计正式通过。
 
+用户用提示词开启一个需求（可以测了、测这个版本、梳理测试端和数据、用例还是空的、只测某个环境或新增）时，第一件业务事是 [brief-test](../brief-test/SKILL.md)。已有锁定用例且只要改脚本或看回执时，不重出简报。
+
 ## 任务看板启动门禁
 
 测试多步任务先 `agent_task_start(task_id,title,project_id,scope,environment)`。**下一条可见对话**完整发送返回的 `startup_message`，其中的 `board_url` 用可点击链接呈现，不等到测试结束再发。随后 `agent_task_event(task_id,event_id,startup_delivered=true,summary="已发送原 board_url；当前业务动作",phase="analysis",next_action="下一项具体工作")` 声明已发送。该声明不证明用户已读。未声明、缺少业务 task_id、绑定独立调用或已结束任务，测试入口拒绝执行；不能反复重试或换工具绕过。
@@ -98,6 +100,7 @@ python3 "<mino-skill-dir>/scripts/install_routing_policy.py" --check
 | 系统分工、工具边界 | `overview` |
 | 首次接入、安装 Scout | `onboarding` |
 | 配置脚本仓和应用 | `repo-config` |
+| 把提示词收成环境、测试端和本次范围 | `brief-test` |
 | 整理人工用例 | `analyze-test-case` |
 | 写脚本 | `write-test-cases` |
 | 静态自检 | `check-test-cases` |

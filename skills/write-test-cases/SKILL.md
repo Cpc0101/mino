@@ -198,7 +198,7 @@ def run(case):
 
 涉及业务数据与对象准备时，先读 [运行时数据与业务 flow](references/runtime-data-and-flows.md)。涉及续接、租号、认证、登录或 OTP 时，先读 [会话、认证与验证码闭环](references/session-authentication.md)，先核验当前 context 身份，再执行依赖认证的写动作。首次进入编写现场时，读 [本机调试会话与两套工作区](references/debug-workspaces.md)。
 
-1. **需求拆解**：按 `analyze-test-case` 固定原文与版本，明确每条前置、操作和业务预期。需求决定测什么，真实页面决定怎么操作。
+1. **需求拆解**：按 `analyze-test-case` 固定原文与版本，明确每条前置、操作和业务预期。需求决定测什么，真实页面决定怎么操作。若本次只测新增、跳过未就绪项或先做运营配置，执行范围以 `brief-test` 的 `in_scope` 为准；原文全集仍按分析技能锁定。
 2. **确认本机现场**：使用 `mino-scout status` 确认本机节点，以 MCP `device_list` 核验该节点设备可执行。没有本机设备时可以整理需求、记录缺口，不能编造定位或声称路径已验证。远端 Scout 只用于正式执行。
 3. **启动调试会话**：在整个应用的编写工作区内维护 `config.yaml`、`tests/`、`pages/`、`flows/`。`debug_case` 显式传本机 `node_id`、`sn`、工作区绝对路径、应用 key、环境和请求 ID，不传 Git 地址或 commit。先确认当前 MCP 有这些工具；节点不支持时如实报告，不假设已经部署。
 4. **先观察**：使用 `debug_case_execute` 的 `code` 或工作区内 `script_path`，调用 Scout 的 `app.hierarchy()` / `app.screenshot()`。`debug_case_status` 查询请求；`session_events` 按游标读完整证据，截图和大节点沿用原有 screenshot/artifact 接口。接单不是执行完成。

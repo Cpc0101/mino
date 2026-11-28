@@ -12,13 +12,14 @@
 | `overview` | 分工、MCP vs mino-scout CLI、agent 硬约束 |
 | `onboarding` | 注册、接 MCP、`scout_install_token` 确认后装 Scout、建项目绑仓 |
 | `repo-config` | 已绑定仓写 `config.yaml` / pages；`check` + `repo_apps_sync` |
+| `brief-test` | 把需求提示词收成开工简报：环境、测试端、本次范围、数据矩阵和运营前置 |
 | `analyze-test-case` | 固定人工用例原文，识别前置/操作/预期与缺口 |
 | `write-test-cases` | 编写 Python、复用流程并关联 source_ref 和有效断言 |
 | `check-test-cases` | 语法、导入、页面引用、原文映射与明显无效断言自检 |
 | `run-test-cases` | MCP 触发 → Scout 留证 → 读取真实结果并汇报 |
 | `update-skills` | 从 GitHub 安装/更新 Codex、Cursor 技能，并检查 Scout（**禁止软链**） |
 
-先按用户意图判断：普通对话、产品代码开发与发布部署不启用测试工作流；明确测试任务才读 `mino`，之后按 `overview` → `onboarding` → `repo-config` → `analyze-test-case` → `write-test-cases` → `check-test-cases` → `run-test-cases`。
+先按用户意图判断：普通对话、产品代码开发与发布部署不启用测试工作流；明确测试任务才读 `mino`。新需求从提示词开始时先 `brief-test`，之后按 `overview` → `onboarding` → `repo-config` → `analyze-test-case` → `write-test-cases` → `check-test-cases` → `run-test-cases`。
 
 Nexus 保存任务索引和设备/账号租约，Scout 独立执行并按 task_id 保留完整本地记录，Workbench 经 Nexus 读取原执行 Scout 的详情。编写目录与执行目录分开；正式源码、输出和证据按 task/attempt 保留。本机调试持续保留现场，刷新代码后分段验证。节点离线时详情暂不可读，接单成功不等于测试通过。
 
