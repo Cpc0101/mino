@@ -4,7 +4,7 @@
 
 产品能做什么、覆盖哪些场景、当前边界与覆盖率口径，见 [Mino 产品能力与场景覆盖矩阵](CAPABILITY_COVERAGE.md)。
 
-当前目标：把已有人工用例转换成可执行、可复用的 Python 自动化脚本。原文快照、真实定位和有效断言保持关联，静态校验、路径执行和业务预期验证分别说明。
+当前目标：从多份需求、技术和引用资料设计或增量维护用例，再把已确认人工用例转换成可执行、可复用的 Python 自动化脚本。原文快照、真实定位和有效断言保持关联，静态校验、路径执行和业务预期验证分别说明。
 
 | 技能 | 一句话 |
 |---|---|
@@ -13,6 +13,8 @@
 | `onboarding` | 注册、接 MCP、`scout_install_token` 确认后装 Scout、建项目绑仓 |
 | `repo-config` | 已绑定仓写 `config.yaml` / pages；`check` + `repo_apps_sync` |
 | `brief-test` | 把需求提示词收成开工简报：环境、测试端、本次范围、数据矩阵和运营前置 |
+| `design-test-cases` | 多资料、审核记忆与历史基线驱动人工用例设计和增量维护 |
+| `retain-test-knowledge` | 将有效决策、纠正、实现映射与数据准备经验提为带来源的知识候选 |
 | `analyze-test-case` | 固定人工用例原文，识别前置/操作/预期与缺口 |
 | `write-test-cases` | 编写 Python、复用流程并关联 source_ref 和有效断言 |
 | `check-test-cases` | 语法、导入、页面引用、原文映射与明显无效断言自检 |
@@ -54,3 +56,10 @@ Codex 首次配置还要检查 `$CODEX_HOME/AGENTS.md`（默认 `~/.codex/AGENTS
 
 - 目录名等于 `SKILL.md` 的 `name`；  
 - `SKILL.md` 文件名全大写。
+
+
+## 版本化测试资产
+
+新能力需要包含 `/project/{project_id}/quality` 的 Nexus 与新版 Workbench：需求可绑定多份跨端资料；一期、二期基线固定文档、规则、用例与脚本 SHA；历史版本可导出到同一 XLSX 的独立 Sheet。团队知识先候选再审核，Agent 用固定上下文包读取全部适用业务规则及筛选经验。知识数据保存在 Nexus，不写进通用 Skill；完整执行证据仍在 Scout。
+
+2026-11-29 的这组源码变更已做隔离 HTTP 和前端构建验证，尚不表示线上部署、真实设备业务验收或模型效果评测完成。技能源版本保持当前版本，不自动更新已安装技能或 AGENTS.md。

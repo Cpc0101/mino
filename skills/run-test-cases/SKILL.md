@@ -36,6 +36,12 @@ description: 通过 Nexus 运行已写好的用例，读取执行 Scout 的记�
 
 每批完成 5–10 条后重新读取 `agent_workflow_get.coverage`，从 `next_units` 自动继续。`verification_complete=true` 只表示当前验证阶段没有未处理项，仍可能含 `blocked_units`；正式全集通过必须满足 `all_verified=true`。否则只有所有剩余条目都有明确 blocked/failed/deferred 证据时才可结束本轮，并逐条报告缺口。`coverage.complete` 只是脚本实现阶段的兼容别名，不能证明正式测试已完成。
 
+## 可选业务基线绑定
+
+已发布业务基线时先 `quality_baseline_get`，分页核对 case revision、target 和 script_commit。`case_run` 额外传 quality_baseline_id，可传同一基线的 quality_context_id；它们不替代 workflow_id、原文全集锁定或真实断言。服务端核对应用/平台/环境/渠道、完整脚本 SHA 和当前用例内容；变更后须发布新基线，不能沿用旧 ID 伪造一致性。
+
+build_verification=not_verified 表示被测构建只记录了预期值，尚未核验实际安装版本；基线哈希、文档完整和规则关联均不证明实际业务通过。旧项目不传这两个字段继续走现有执行路径。
+
 ## 1. 执行
 
 0. **确认执行节点**：先区分当前机与所选设备所属 Scout。本机 Scout 用 `mino-scout status` / `probe` 核验；远端节点以 Nexus 返回的节点/设备事实为准，不用当前机 CLI 状态推断远端。新记录流程需要执行 Scout 支持 `record_api_version=1`，缺能力时按节点升级流程处理。
@@ -216,3 +222,8 @@ description: 通过 Nexus 运行已写好的用例，读取执行 Scout 的记�
 每个结论绑定同一 task/session/attempt、revision、source_hash 和记录时间。准备与续跑分别列任务，不合并成原任务通过；历史局部预期单列 task/账号/版本，不能写进“本次已通过”。为过程描述明确指定任务，禁止把较早生成过程称作最新探针过程。
 
 时间使用 statistics.timing 中的带时区记录，缺失写未提供。submitted_at 是提交时间，执行时间来自实际记录，状态同步时间不能当开始/结束。报告生成时间与执行时间分列；“最新”依据实际记录时间和任务身份，不从任务 ID、文件更新时间或当前 HEAD 推测。使用 result_status 判断正式结果，纯准备或探针 done 只表示该任务结束。
+
+
+## 可复用知识收尾
+
+同一任务的具体失败原因、人工纠正、数据准备方法或确认决策值得复用时，按 [retain-test-knowledge](../retain-test-knowledge/SKILL.md) 提出带来源和适用范围的候选。索引引用不冒充完整证据；未经审核的候选不进权威规则。结果回写不改预期原文，重跑不覆盖旧 attempt，旧基线与历史 Sheet 不改写。

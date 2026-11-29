@@ -27,13 +27,23 @@ description: 把需求提示词整理成开工简报：环境、测试端、本�
 
 权限拒绝、范围截断或 CLI 失败时保存原始失败，并继续不依赖这份正文的工作。读取失败不是空表。
 
+## 多份资料和功能期次
+
+同一功能的不同应用文档绑定同一 requirement_id；不同期次共用 feature_id。先 `quality_requirement_documents` 查已绑定的需求、技术、数据和引用资料，逐份机器读取并用 `quality_document_save` 保留 provenance/completeness，再绑定具体修订。多份文档不能只选一个 source_url 当作全部来源。
+
+用 `quality_context_build` 固定本次 app/platform/environment/build；读完 rules/documents/cases/memories/issues 的分页和文档正文/表格。不完整或冲突资料列入简报缺口。旧基线使用原 target，不用当前需求标题或当前代码覆盖旧规则。工具未部署时如实说明，现有原文转换路径可继续，不声称使用了团队记忆。
+
+空用例或要求设计/增量维护时交给 [design-test-cases](../design-test-cases/SKILL.md)，已有原文的范围分析仍由 analyze-test-case 完成。
+
 ## 简报写到对话里，然后继续
 
 查完来源后把简报发到可见对话。发完不等回复，按文末交接继续。
 
 ```text
 需求：
-文档：
+长期功能 / 期次 / 基线：
+上下文包 ID / hash：
+文档：（逐份列类型、适用端、revision 和完整性）
 用例表：
 数据表：
 revision / sheet_id / range：
