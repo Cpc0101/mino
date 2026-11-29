@@ -42,7 +42,7 @@ implementation_complete / verification_complete
 all_implemented / all_verified（complete 只是 implementation_complete 的兼容别名）
 ```
 
-同时通过 `case_source_list → case_source_read` 取得成功 `read_id`，以 `source_read_id` 初始化 Nexus 工作记录；服务端从成功收据锁定完整 `expected_units` 和来源。`units` 只能是该全集子集，省略时默认全集。不得只传当前打算先写的几条；其余条目必须作为 pending 被看见。原文有重复 ID、空 ID、读取截断或范围未确认时先阻塞，不能猜全集。
+同时通过 `case_source_list → case_source_read` 取得成功 `read_id`，以 `source_read_id` 和完整 `target_matrix`（应用、平台、环境、渠道、构建；语言/输入变体用完整 inputs_hash）初始化 Nexus 工作记录；服务端从成功收据锁定完整 `expected_units` 和来源。`units` 只能是该全集子集，省略时默认全集。不得只传当前打算先写的几条；其余条目必须作为 pending 被看见。原文有重复 ID、空 ID、读取截断或范围未确认时先阻塞，不能猜全集。
 
 当前脚本文件集合只能与 `expected_case_ids` 做差集，绝不能反过来当作用例全集。差集非空时继续按批次实现；任何“需求现有 N 条”“全部完成”的表述都必须满足 `N == expected_total` 或明确列出 `blocked` 与剩余 ID。
 
@@ -50,7 +50,7 @@ all_implemented / all_verified（complete 只是 implementation_complete 的兼�
 
 - **前置**：环境、应用版本、账号身份、业务状态、权限、数据。哪些已知，哪些需要在设备上验证，哪些目前无法建立。
 - **操作**：原文目标、涉及的应用与页面、需要的数据。页面文字不是选择器，真实 locator 要在 Scout 观察后确定。
-- **预期**：明确要证明的业务事实、可观察证据和断言方式。页面打开、按钮点击成功都不能替代业务预期。
+- **预期**：先核对需求正文/技术设计/人工决策中的业务对象，明确表头、筛选器、内部业务分组、编辑表单或历史数据的区别；拆出所有原子校验点。明确要证明的业务事实、可观察证据和断言方式。页面打开、按钮点击成功都不能替代业务预期。
 - **收尾**：会改变什么状态，哪些可以明确恢复，哪些写操作不能盲目重试。
 
 选择文本/节点、数据比较或视觉证据来验证每一条预期。存在多个合理含义且会改变结论时，把具体缺口交给用户；先继续不依赖该答案的分析和采集。原文缺失与产品不符合原文分别记录，不把它们都归为脚本失败。

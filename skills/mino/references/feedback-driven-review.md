@@ -34,10 +34,44 @@ Web 悬浮使用已支持该方法的 Scout `app.hover(control, timeout_ms=...)`
 
 逐条区分未执行、执行后断言未完成、脚本错误、产品差异、真实阻塞和用户明确排除。阻塞需有具体依赖、已查来源/尝试、证据和恢复条件；“未点击”“未展开”“未构造样本”本身不是不可执行的证据。局部阻塞只暂停依赖项，继续导航、列表、字段等独立条目。
 
-结束前回读原文全集和 coverage，核对活跃任务与未知写入。`all_verified` 才是全通过；`testing_closed` 是全部目标已有真实正文执行与完整原文判定，允许真实产品失败，但不允许仍未执行、断言未完成、待修脚本、前置阻塞或延期，二者不混用。有缺口可交付 `final=true` 报告，但必须注明未完成；新版 Nexus 拒绝有未收敛工作流的 Agent `completed`，失败/取消可保留有缺口交付。该门禁约束服务端状态，不能拦截外部聊天自行发收尾文字；仍需遵循可见回执与差集续测。
+结束前回读原文全集和 coverage，核对活跃任务与未知写入。`all_verified` 才是全通过；`testing_closed` 是全部目标已有真实正文执行与完整原文判定，允许真实产品失败，但不允许仍未执行、断言未完成、待修脚本、前置阻塞或延期，二者不混用。有缺口只能交付 `final=false` 阶段报告；服务端拒绝未完成的 final=true 和 Agent completed，失败/取消可保留阶段报告和恢复队列。closeout 是审核附注，不能覆盖服务端按真实回执生成的结论。该门禁约束服务端状态，不能拦截外部聊天自行发收尾文字；仍需遵循可见回执与差集续测。
 
 ## 记忆：保存、批准、检索与使用都要有收据
 
 留存时遵循 [retain-test-knowledge](../../retain-test-knowledge/SKILL.md)：人工纠正、具体版本观察和通用策略分开，带来源/范围，候选不自动批准。旧报告封存，新反馈追加修订与复核任务关联，不覆盖历史结论。
 
 下一任务通过实际 `quality_*` 能力读取固定上下文，记录 context_id/content_hash、已选知识 ID/有效修订、应用/环境/版本以及哪些前置或断言使用了它。不存在的工具、未入库候选、只有聊天印象或刚上线的空库不能称为“记忆生效”。工具未暴露时保留明确 pending 的本地待提交包，交付路径和缺口；不得绕过控制面写业务数据库。批准后重建上下文，新包引用新版本，旧包保持不变。
+
+## 业务对象和判定点：防止测到了别的东西
+
+逐条保留「原文锚点 → 目标对象/容器 → 触发动作 → 所有预期原子 → 观察/断言 → 判定」。表头、筛选器、列表卡片、编辑表单是不同对象；外层页面标题与内部业务分组不是同一个断言。不得拿列表默认值检验新建/编辑必填，也不得拿到达页面替代提交、保存、回读和前端效果。
+
+原文用例与需求/技术/明确决策冲突时，登记 source_repair，回读完整对应段落并修订来源后重建锁定工作流；不能在旧版本偷偷改断言。原始测试失败和后续纠正独立留存。校验点 ID 的存在只证明关联，不证明程序理解了业务对象，仍需逐项审核实际触发和证据。
+
+## 懒加载和图片：缺少提取字段不等于页面没有内容
+
+在相关容器连续滚动，等待当前批次加载并重新采集结构、截图、图片URL/加载状态以及实际数据源。滚动次数/时间窗口有界，结合底部或无新增内容停止；不能无限滑动。空数组只证明该次接口/字段的结果，不证明其他接口、客户端渲染或懒加载区域不存在。报告生成前回读最新证据，禁止复制已经被新证据推翻的「全空」结论。
+
+## 字段、文件、语言与支付：不能只看入口
+
+按锁定原文拆必填/空值、长度边界（如 N/N+1）、合法/非法类型、大小边界、上传成功/拒绝、下载落地/文件完整性，以及原文要求的语言与支付结果。上传下载都要实际操作并验证对象、内容/哈希、数量、归属或错误提示；可见按钮不算完成。没有明确要求的分支作为设计缺口提出，不伪称已纳入旧用例，也不在执行中默默扩大范围。
+
+中文站对中文语意、英文站对英文语意；强制逐字/多语言要求以需求正文为准，其余按关键语意等价，币种、金额、否定词和关键动作不能归一化掉。默认语言字段与翻译字典分别按真实设计存储映射核验，不假设翻译字典必须包含默认语言键。各语言目标使用完整 inputs_hash 区分，不能用同一回执抵消其他语言待测项。
+
+沙盒支付先从本环境明确配置和实际支付会话核验测试模式，再按该模式提供的测试凭据完成支付、订单状态和回调链路。测试卡存在不是购买成功；当前权限未能核实模式时记录具体依赖，不把生产购买当沙盒。凭据仅通过账号/安全输入传入，记忆/日志不留卡号、密码或密钥。
+
+## 可恢复依赖账本
+
+共享准备与异步等待用 agent_workflow_dependency：首次 waiting + expected_revision=0，后续带返回 revision 和稳定 request_id。记录 unit、target_id、account_ref（资源引用不是凭据）、inputs_hash、original_job_id/original_task_id、证据、resume_after 与恢复任务。job/账号/目标身份不可变；结果未知先核对原写入，不换 job 重做。
+
+ready 仅表示有前置证据；resuming 继续原范围；resolved 必须引用恢复后的正式 task 和真实 receipt_id。准备通过不计业务通过。coverage.next_actions 包含 pending_obligations 与 dependency_records，按校验点续测；所有依赖仍可见，局部等待不停止独立分支。新建/绑定/上架商品或补场景前保存原态，确认租户/环境/关联和有效期，回读并验证用户端，明确清理方式；历史迁移用旧样本，不能拿新建样本代替。
+
+## 框架硬门禁（当前服务）
+
+正式开跑前必须通过 `agent_workflow_plan` 为每例全部 atom 绑定 `object={app_key,control,field,text}`，声明先行 `triggers=[{source_ref,app_key,capability,control}]`、关键 `knowledge_refs` 和 `review_ref`。不要从原文推测不存在的控件或审核；调试核对后绑定，准入后冻结。对象/字段不一致、触发未发生、只在登录引用记忆都不能通过。关键规则／纠正须先分页读 quality context 的正文，再在对应业务断言用 `CASE_KNOWLEDGE` 映射。
+
+复用准备用 `from mino_scout.runtime.preparation import RecipeRead` 与 `case.preparation.run(recipe_id, version=..., account_ref=account.id, inspect=..., prepare=..., resume=..., original_task_id=...)`。inspect(state) 返回 `RecipeRead(phase_signal,job_id_signal,snapshot_signals)`；所有 signal 都来自当前实际观察，phase 为 absent/pending/ready/complete/failed/clean。prepare/resume/restore 回调只执行固定 Scout 操作，接收不可变副本 state。`cleanup(...,inspect=...,restore=...)` 核对 clean；失败与未知清理单列，不可伪造通过。持久状态保留原 job、原配置，未知写入不能自动重试。不要把进度 99% 当业务失败；窗口耗尽保存依赖，再通过 `agent_workflow_schedule` 注册同一提交和输入的固定续跑；无原任务不可安排恢复。
+
+工作流 get 是预览不是全集。`response_complete=false` 必须用 section/cursor 读完所需明细，cursor 失效从第一页重读。报告下载用 section=export 拼接 JSON 分片并检查 hash 一致，不能拿预览当完整报告。
+
+配方 account_ref 必须来自当前实际账号租约。定时续跑由服务端冻结 resume_origin，必须回原 Scout 和 checkpoint；缺失不能重新准备。

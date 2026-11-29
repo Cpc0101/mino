@@ -35,3 +35,6 @@ __pycache__/
 *.log
 /build/
 /dist/
+
+# 本地生成的宣传图与素材，不入库。
+/promo/

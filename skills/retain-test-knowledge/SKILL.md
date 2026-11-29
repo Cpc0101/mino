@@ -48,3 +48,7 @@ approve、reject、retire 都追加修订；原知识、旧决定与旧基线不
 设计下一需求时以 `quality_context_build` 的适用范围和固定基线选择知识。若需要评估“记忆是否真的改善用例”，用 `quality_evaluation_save` 保存人工标注的有/无记忆对照，固定相同模型/配置和知识截止时间。它计算可直接使用率、关键规则覆盖、变更召回等评审指标，不运行模型，也不产生测试通过结论。
 
 收尾交付候选 ID、类型、适用范围、来源及待审状态；只留存有用的新增/纠正，不为凑数量复制所有执行内容。
+
+## 生效对账
+
+提交后必须拿到 Nexus memory_id/revision，审批后确认 effective_status/effective_revision，再构建并分页读取 quality_context_build/get。记录实际选入的知识修订与 CASE_KNOWLEDGE 使用点。pending_submission、本地 Markdown、聊天摘要、未审候选或服务端升级都不是「记忆已生效」。当前工具缺入口时明确报 pending，不通过数据库或其他控制面绕过审核；修复入口后仍按原 request_id 提交和核对。

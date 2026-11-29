@@ -5,6 +5,8 @@ description: 在已绑定的脚本仓里组织目录、写 config.yaml / pages�
 
 # 脚本仓库配置
 
+API、数据矩阵、Agent 页面资产、Allure 与缺陷回写见[测试扩展接口](../mino/references/testing-extensions.md)，仅使用执行节点已具备的能力。
+
 脚本仓是项目的 Git 仓库（地址在 `project_list` 的 `repo_url`）。正式 `case_run` 执行时 **Scout 用本机 git 拉取固定版本到任务执行工作区**；Nexus 只记地址 / 分支 / 提交与应用清单，不经手文件内容。
 
 本机 `debug_case` 直接绑定现有编写工作区，不拉仓、不要求 commit；刷新 pages/flows 后分段验证，生成数据写入独立任务执行工作区。配置身份或环境变化需要重启调试会话。
@@ -158,3 +160,8 @@ Nexus 不读脚本仓库（仓库可能是私有的），它只能靠你告诉�
 | win | `uia` |
 
 每格 `selector` 里有 `kind` 和 `value` / `name`。`value` 必须是设备界面节点上的原文（`resource_id`、`text` 或 `content_desc`），不能用用例正文或 `label` 编一个能解析的选择器。还没有节点时，这一格先不写。`on_page` 用 `states[].anchors` 与界面文字比对，**一组锚点全部出现**才算在这一页；锚点也必须是这一屏真实出现过的文字。同一控件要在多个渠道用，就在 `locator_spec` 里写多格，不要在脚本里按平台分支。
+
+
+### 独立 API 目标
+
+纯接口应用在 config.yaml 声明 `platform: api` 与非秘密 `url`，通过 MCP repo_apps_sync 同步。Workbench 项目环境为应用绑定 API 渠道（kind=api/platform=api/base_url），原 server 运维渠道不作接口执行器。执行节点需公告 api.testing 合同、api 通道已连接，不要求 Chromium、Appium、adb 或桌面权限。凭据由本账号 Scout 测试集成保存，脚本只引用 profile；profile 的 base_url 必须与冻结运行环境相同。

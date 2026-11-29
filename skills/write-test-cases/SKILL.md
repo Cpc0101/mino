@@ -5,6 +5,8 @@ description: 将已有人工用例实现为可复用的 MinoScout Python 脚本�
 
 # 编写用例脚本（Scout）
 
+API、数据矩阵、Agent 页面资产、Allure 与缺陷回写见[测试扩展接口](../mino/references/testing-extensions.md)，仅使用执行节点已具备的能力。
+
 入口定位、可建立前置、异步等待、负向断言或人工纠正时读[人工纠正后的执行复核](../mino/references/feedback-driven-review.md)。
 
 测试任务先读[测试质量、缺口求助与逐条回执](../mino/references/execution-discipline.md)：缺口立即查证或问人，不编账号、不改原文预期；正式终态逐条在可见对话回执，调试/准备不计正式通过。
