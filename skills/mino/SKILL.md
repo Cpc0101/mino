@@ -111,7 +111,7 @@ python3 "<mino-skill-dir>/scripts/install_routing_policy.py" --check
 
 ## 执行纪律
 
-- 用户要求“写所有用例”“继续测试”或“跑全部用例”时，必须先用 Mino MCP `cli_query` 的 `feishu` CLI（或其他原文来源 CLI）机器读取完整 ID 清单，再以 `expected_units` 初始化 Nexus workflow；禁止用 Computer Use、浏览器截图或手工抄页面代替正文读取。每批从 `coverage.next_units` 继续；只有 `all_implemented=true` 才能说脚本全集写齐，只有 `all_verified=true` 才能说正式全集通过。`implementation_complete`/`verification_complete` 仍可能包含 blocked_units，`complete` 只是前者的兼容别名。当前文件数不是全集，`case_ids=[]` 也只代表当前目录脚本，不得只跑/写几条就报告全部完成。
+- 用户要求“写所有用例”“继续测试”或“跑全部用例”时，必须先用 Mino MCP `cli_query` 的 `feishu` CLI（或其他原文来源 CLI）机器读取完整 ID 清单，再以 `expected_units` 初始化 Nexus workflow；禁止用 Computer Use、浏览器截图或手工抄页面代替正文读取。每批按 `coverage.next_actions` 的 stage/action 继续，`next_units` 只是前十项 ID；只有 `all_implemented=true` 才能说脚本全集写齐，只有 `all_verified=true` 才能说正式全集通过。`testing_closed` 需要全部目标真实执行与完整判定、无活跃调查和未知写；blocked/deferred 不关闭测试，`complete` 只是前者的兼容别名。当前文件数不是全集，`case_ids=[]` 也只代表当前目录脚本，不得只跑/写几条就报告全部完成。
 - MCP 工具名把点写成下划线，例如 `agent.guide` 是 `agent_guide`。
 - 先查项目、应用、设备和渠道，再 `case_run`；内部参数缺失先查 schema 和已知映射自行修正，只对真正的业务歧义或授权缺口提问，不猜值。
 - 编写工作区由本机 Agent 编辑；`debug_case` 直接绑定该目录，不拉仓、不要求 commit。正式 `case_run` 从固定 Git 版本进入独立执行工作区，按 task_id / attempt 保存源码与运行数据。Nexus MCP 不编辑工作区文件。

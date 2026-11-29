@@ -29,6 +29,7 @@
 {
   "outcome": "blocked",
   "blocker": "v1_endpoint_unknown",
+  "evidence": ["Scout record: candidate v1 route returned 404; source has no canonical endpoint"],
   "help_request": {
     "question": "请提供本环境的正式 v1 列表入口，或确认原用例是否需修订。",
     "missing": "同一账号访问 v1/v2 的可核验入口",
@@ -59,9 +60,9 @@
 
 等待明确状态条件，成功后立即结束等待，不把固定 sleep 或 HTTP成功当业务断言。只查询所需页面/对象，避免全量盘点账号资产或重复读取大量事件。动作完成后核对业务结果，尤其是创建、领取、删除与已读操作。
 
-调用 workflow init 可设置 `stage_time_budget_sec` 与 `total_time_budget_sec`。支持该字段的 Nexus 默认每用例每阶段300秒、总计max(1800,expected_total×120)秒，累计调查区间包括其中等待；finish 到下一次 start 之间的用户等待不计入。预算不是设备任务超时，不能据此取消真实的长流程。
+调用 workflow init 可设置 `stage_time_budget_sec` 与 `total_time_budget_sec`。当前 Nexus 默认每用例每阶段1800秒、总计max(14400,expected_total×600)秒，累计调查区间包括其中等待；finish 到下一次 start 之间的用户等待不计入。预算不是设备任务超时，不能据此取消真实的长流程。
 
-- `time_budget_exhausted` 禁止开启新的超预算调查；只读核对原任务、finish、resolve仍可进行。
+- 时间预算为 advisory；超过参考时间先回读进展与证据，不自动停止长业务流程。活跃尝试、次数限制、重复无新证据阻塞和未知写门禁仍保留。
 - `overdue_attempts` 要求可见回执与核验，不证明设备停止，不自动判失败或跳过。
 - 相同缺口没有新事实不反复申请账号或整例重跑，不通过改动作文案、重建 workflow 或添加时间戳绕预算。
 - 不支持这些字段的旧服务明确采用 Agent 本轮计时，不宣称服务端已强制；仍遵守求助与无进展回执。

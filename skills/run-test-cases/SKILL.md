@@ -5,6 +5,8 @@ description: 通过 Nexus 运行已写好的用例，读取执行 Scout 的记�
 
 # 执行用例并汇报
 
+发现遗漏、共享阻塞、异步等待或人工纠正时读[人工纠正后的执行复核](../mino/references/feedback-driven-review.md)。
+
 测试任务先读[测试质量、缺口求助与逐条回执](../mino/references/execution-discipline.md)：缺口立即查证或问人，不编账号、不改原文预期；正式终态逐条在可见对话回执，调试/准备不计正式通过。
 
 **触发与读结果用 MCP；本机 Scout 运维用 CLI。** Nexus 管任务索引、设备/账号租约和状态投影；Scout 拉仓、独立执行并保存完整记录。Workbench 从 Nexus 取列表，经 Nexus 转发读取原执行 Scout 的详情。正式执行的 Git 副本、输出和证据保存在执行工作区的 task_id 目录下，不删除为临时副本；各 attempt 的 source/output 独立。旧记录继续可读。
@@ -34,7 +36,7 @@ description: 通过 Nexus 运行已写好的用例，读取执行 Scout 的记�
 
 正式 `case_run` 带 `script_targets` 时必须传 `workflow_id`，并保证 `project_id` 与本工作流一致；Nexus 会拒绝没有绑定成功 `case_source_read` 收据、范围未锁定、来源未验证或用例不在 `expected_units` 内的请求。401/400 `formal_run_requires_workflow_binding` 一类错误不是环境问题，先补 `agent_workflow_init` 再跑，不绕过门禁。
 
-每批完成 5–10 条后重新读取 `agent_workflow_get.coverage`，从 `next_units` 自动继续。`verification_complete=true` 只表示当前验证阶段没有未处理项，仍可能含 `blocked_units`；正式全集通过必须满足 `all_verified=true`。否则只有所有剩余条目都有明确 blocked/failed/deferred 证据时才可结束本轮，并逐条报告缺口。`coverage.complete` 只是脚本实现阶段的兼容别名，不能证明正式测试已完成。
+每批完成 5–10 条后重新读取 `agent_workflow_get.coverage`，按 `next_actions` 的 stage/action 继续；`next_units` 只是前十项 ID，不能把修复/准备项当正式派单清单。blocked/failed/deferred 不能关闭任务。真实外部依赖可交付阶段缺口，但不能宣称全集执行完成；继续独立条目。只有 `testing_closed=true` 才能声明全部目标完整判定，`all_verified=true` 才能声明全部正式通过。`coverage.complete` 只是脚本实现阶段的兼容别名，不能证明正式测试已完成。
 
 ## 可选业务基线绑定
 
@@ -146,13 +148,13 @@ build_verification=not_verified 表示被测构建只记录了预期值，尚未
 
 需求指定了构建时，`case_run` 传 `expected_build`。正式脚本在业务断言前调用 `app.version()`。用例输入里有 `package_path` 或 https 的 `package_url` 且当前版本不符时，`version()` 会安装这个包再读一次版本。没有安装包时仍收成 `build_mismatch`。Scout 写入 `tested_build`，并在与 `expected_build` 不一致或未读取时把这次执行收成 `build_mismatch`，不保留原先的通过。渠道不支持读版本时不能补写版本号。
 
-`app.expect_text` 对空格、大小写和连写一律通过，并记 `accepted_difference`。`strict=True` 也不能把 Best Sellers 和 Bestsellers 打成失败；只有折成同一串之后仍然不同的词才失败。不要用子串或同义词放宽。
+`app.expect_text(strict=True)` 精确匹配，不启用容错；严格逐字/格式要求不能记可接受差异。只有非 strict 的空白/大小写差异可记录待复核差异；价格、正负号、小数点、百分号和不同词不得折掉，也不用子串或同义词放宽。可接受差异仍不计完整正式通过。
 
-界面外的预期在对应 `source_ref` 的 `check` 里调用 `case.nexus.fact(actual, expected)`。`actual is None` 是历史或界面外事实不足（`precondition_historical`），不是产品失败，也不能现造。不要用 `on_page` 代替这条事实。
+界面外的预期在对应 `source_ref` 的 `check` 里调用 `case.nexus.fact(case.nexus.observed(result, path="..."), expected)`。真实字段缺失或 `None` 是历史或界面外事实不足（`precondition_historical`），不是产品失败，也不能现造。不要用 `on_page` 代替这条事实。
 
-工作流读取时会按回执写入 `observed_dispositions`，并给构建不符、历史样本和可接受差异各放一条编辑中的草稿。`product_mismatch` 不会自动记成缺陷。正式回执出来后仍用同一 `workflow_id` 对这条用例 `agent_workflow_finish`，`stage=verification`，带上 Scout 的 `task_id` 和回执里的 `disposition`。`precondition` 要分成 `precondition_creatable` 或 `precondition_historical`。之后只从 `coverage.next_units` 取下一批正式用例。`script_repair` 和 `accepted_difference` 先改脚本或用例并完成一轮 authoring，才会出现在 `script_rerun` 和 `next_units`。`bug`、`precondition_historical`、`build_mismatch` 不要再放进 `case_run`。缺陷草稿用 `agent_workflow_finding` 保持 editing，把步骤、对应用例、预期、实际和截图证据写全，并在对话里原样给用户看；不要向外部缺陷系统提交。需求或设计稿要求的文案和界面位置记 `strict=true` 且 `kind=bug`。
+工作流读取时会按回执写入 `observed_dispositions`，并给构建不符、历史样本和可接受差异各放一条编辑中的草稿。`product_mismatch` 不会自动记成缺陷。正式回执出来后仍用同一 `workflow_id` 对这条用例 `agent_workflow_finish`，`stage=verification`，带上 Scout 的 `task_id` 和回执里的 `disposition`。`precondition` 要分成 `precondition_creatable` 或 `precondition_historical`。之后按 `coverage.next_actions` 分阶段处理：repair_script/repair_source、prepare_data/prepare_build、request_historical_sample、review_difference、run_formal。`script_repair` 和 `accepted_difference` 先改脚本或用例并完成一轮 authoring，才会出现在 `script_rerun` 和 `next_units`。`bug`、`precondition_historical`、`build_mismatch` 不要再放进 `case_run`。缺陷草稿用 `agent_workflow_finding` 保持 editing，把步骤、对应用例、预期、实际和截图证据写全，并在对话里原样给用户看；不要向外部缺陷系统提交。需求或设计稿要求的文案和界面位置记 `strict=true` 且 `kind=bug`。
 
-需求可以结束的条件是 `coverage.testing_closed=true`。`all_verified=true` 仍表示全部正式通过。`testing_closed` 且未全部通过时，按 `disposition_counts` 报告通过、产品不符、待改脚本、可准备前置、历史样本、构建不符和未执行，不能合成一句「有缺口」。结束报告调用 `agent_workflow_report(final=true)` 时必须传 `closeout`，正文包含「通过」「可接受差异」「缺陷草稿」「仍未测」四段，不能写 PASS/FAIL 数量，也不能问用户接着做哪块。
+需求可以结束的条件是 `coverage.testing_closed=true`。`all_verified=true` 仍表示全部正式通过。`testing_closed` 且未全部通过时逐项报告实际产品差异。待改脚本、可准备前置、历史样本、构建不符、未执行或断言未完成都会保持任务未完成；失败后未执行的其余预期先复核，不盲目整例重跑。结束报告调用 `agent_workflow_report(final=true)` 时必须传 `closeout`，正文包含「通过」「可接受差异」「缺陷草稿」「仍未测」四段，不能写 PASS/FAIL 数量，也不能问用户接着做哪块。
 
 其余按返回的 `summary` 原样转述。脚本问题改完要回到 `write-test-cases` 和 `check-test-cases`，重新 push 再跑。
 
@@ -170,7 +172,7 @@ build_verification=not_verified 表示被测构建只记录了预期值，尚未
 
 用例表的「预期结果」「状态」和证据备注都不是需求。备注写「需求为 Best Sellers」只说明用例格里有这几个词。先读需求或设计稿正文；正文没有逐字要求时，不能把这句备注当成需求。
 
-空格、大小写、连写永远不是缺陷。界面是 Bestsellers、用例或表格写成 Best Sellers、表格状态是 FAIL，都改记可接受差异并改用例。不要写进 FAIL 清单，不要问用户要不要接着测。服务端会拒绝把这种差异存成 `bug`。
+未经原文强制的非 strict 空白/大小写差异不能直接记产品缺陷；strict 的逐字/格式要求必须按原文失败保留。界面是 Bestsellers、用例或表格写成 Best Sellers、表格状态是 FAIL，都改记可接受差异并改用例。不要写进 FAIL 清单，不要问用户要不要接着测。服务端会拒绝把这种差异存成 `bug`。
 
 只有需求或设计稿正文里的词和界面不同、正文要求的位置不对，或功能本身错误，才记 `bug`。调用 `agent_workflow_finding` 写成编辑中的草稿，不向外部提交。
 
@@ -227,3 +229,9 @@ build_verification=not_verified 表示被测构建只记录了预期值，尚未
 ## 可复用知识收尾
 
 同一任务的具体失败原因、人工纠正、数据准备方法或确认决策值得复用时，按 [retain-test-knowledge](../retain-test-knowledge/SKILL.md) 提出带来源和适用范围的候选。索引引用不冒充完整证据；未经审核的候选不进权威规则。结果回写不改预期原文，重跑不覆盖旧 attempt，旧基线与历史 Sheet 不改写。
+
+## 冻结回执与多目标核验
+
+派单时冻结同一批完整 SHA，不逐例解析漂移分支。原文变动重新读取并创建对应新 workflow；输入/环境/目标变动需要新准入。首次派单可为整个全集确定默认目标；跨应用/多环境/多构建必须在初始化传完整 target_matrix。每例仅从同 owner/project/workflow/source_read/hash、登记 admission、目标、提交与输入的最新回执归约，不借历史其他任务的 PASS 补本次缺口。新准入立即重开旧通过；同例不同目标须全部有证据。
+
+核对 `case_body_started`、`execution_evidence.admission`、原文 atom_counts、关键知识 required_refs/used_refs、contract_hash/source_text_hash 和实测构建。分别报告 implemented、executed、fully_judged、formal_verified；worker 启动、debug、准备、accepted 或截图出现都不证明正式用例已执行/通过。旧脚本报告缺新契约不升级为新门禁已验收。引用已使用的知识只证明结构化绑定，不证明自然语言语义已全部正确理解。

@@ -5,6 +5,8 @@ description: 将已有人工用例实现为可复用的 MinoScout Python 脚本�
 
 # 编写用例脚本（Scout）
 
+入口定位、可建立前置、异步等待、负向断言或人工纠正时读[人工纠正后的执行复核](../mino/references/feedback-driven-review.md)。
+
 测试任务先读[测试质量、缺口求助与逐条回执](../mino/references/execution-discipline.md)：缺口立即查证或问人，不编账号、不改原文预期；正式终态逐条在可见对话回执，调试/准备不计正式通过。
 
 脚本是 Python，一条用例一个文件，在所选设备所属 Scout 的独立进程执行。先按 [analyze-test-case](../analyze-test-case/SKILL.md) 确定原文位置并在 Python 声明 `CASE_SOURCE` 来源变量；仓库与页面配置见 `repo-config`。完整记录保存在执行 Scout，以 Nexus task_id 归档；Nexus 保存任务索引，Workbench 经 Nexus 读取 Scout 详情。
@@ -13,13 +15,19 @@ description: 将已有人工用例实现为可复用的 MinoScout Python 脚本�
 
 多轮编写按 [Agent 进度与预算](../mino/references/workflow-ledger.md) 记录本轮目标、证据及尝试结果；相同阻塞无新事实时改变有依据的方案或交付阶段，并继续独立用例。源码交付与实际验证分别记录，用户指定发布后测试时先完成本地开发及静态检查。
 
-**全集交付门禁：**开始编写前必须已有从原文读取的 `expected_case_ids`，并用成功 `case_source_read.read_id` 初始化 `agent_workflow_init.source_read_id`，核对服务端返回的 `expected_units` 与同一清单一致。每批实现 5–10 条，批次结束后从 `agent_workflow_get.coverage.next_units` 自动取下一批，直到 `all_implemented=true`，或剩余条目分别有明确 blocked/failed/deferred 结论并列入 `blocked_units`。`implementation_complete=true` 只表示当前实现阶段已无未处理项，仍可能有终态阻塞；`complete` 只是它的兼容别名。写成脚本不等于正式测试通过，后续验收必须另看 `verification_missing` 和最终 `all_verified`。不得只写几条后把“当前文件”“需求现有用例”或当前可执行子集说成全部；每轮汇报必须写 `已实现/expected_total` 与剩余 ID。
+**全集交付门禁：**开始编写前必须已有从原文读取的 `expected_case_ids`，并用成功 `case_source_read.read_id` 初始化 `agent_workflow_init.source_read_id`，核对服务端返回的 `expected_units` 与同一清单一致。每批实现 5–10 条，批次结束后从 `agent_workflow_get.coverage.next_units` 自动取下一批，直到 `all_implemented=true`。blocked/failed/deferred 保留缺口及恢复动作，不能冒充全集写齐；每批按 `coverage.next_actions` 的 stage/action 继续实现、修复、准备或正式执行。`implementation_complete=true` 只表示全部锁定条目已有实现证据；`complete` 只是它的兼容别名。写成脚本不等于正式测试通过，后续验收必须另看 `verification_missing` 和最终 `all_verified`。不得只写几条后把“当前文件”“需求现有用例”或当前可执行子集说成全部；每轮汇报必须写 `已实现/expected_total` 与剩余 ID。
 
 方法签名以本机安装的运行时为准，不确定时读源码，不要凭记忆：
 
 ```bash
 python -c "import mino_scout, pathlib; print(pathlib.Path(mino_scout.__file__).parent / 'runtime' / 'script_exec.py')"
 ```
+
+## 正式执行准入
+
+正式运行冻结 `case_execution.v1`：原文 read/hash、固定提交、应用/平台/环境/渠道/构建、输入、已审核知识。每个 `S` 在字面量 `CASE_ACTIONS` 声明需要实际执行的 capability；只有原文步骤作用域内的成功动作回执才覆盖该项。每个关键业务规则/人工纠正修订通过 `CASE_KNOWLEDGE={"P1":["revision-id"], "E1":["revision-id"]}` 绑定实际核验，不把“检索到”当“应用了”。
+
+复合 `E1` 按原文拆 `E1.1/E1.2`，分别 `check(..., source_ref="E1", obligation="E1.1")` 并执行真实断言；一个断言不能覆盖全部子条件。`assert_equal` 接受真实 `app.observe` 信号，或 `actual` 加 `observation=signal` 且两者一致；常量、自造变量、空 do/check、页面身份替代业务条件均不能正式通过。静态准入在执行 Scout 对本例及依赖快照必跑，命令自检成功不替代正式准入。共享读状态仅允许 `mino_scout.runtime.business_state` 的公开导入，不访问 Scout 私有运行时。
 
 ## 资源闭环
 
@@ -32,21 +40,23 @@ python -c "import mino_scout, pathlib; print(pathlib.Path(mino_scout.__file__).p
 ```python
 RUN_PURPOSE = "regression"
 MODEL_POLICY = {"mode": "off"}
+CASE_ACTIONS = {"S2": ["launch_app", "tap_element"]}
+CASE_KNOWLEDGE = {}  # 无适用的已审核规则时为空
 
 def run(case):
     camera = case.init(case.config.camera)         # 绑定 config.yaml 里的 camera
     with case.nexus.prep("清理应用缓存", source_ref="P1"):
         camera.clear_cache()
-    with case.nexus.do("2-1 启动应用", source_ref="S2"):
+    with case.nexus.do("启动应用并点击快拍按钮", source_ref="S2"):
         camera.launch()
-    with case.nexus.do("2-2 点击快拍按钮", source_ref="S2"):
         camera.tap("splash.quick_snap")             # page_key.control_id，页面在 pages/camera/
     with case.nexus.check("进入取景页面", source_ref="E1"):
         camera.version()
         camera.on_page("viewfinder")
+        camera.expect_state("viewfinder.preview", "visible", True)
 ```
 
-`version()` 读取本机已安装的被测包并写入本次 `tested_build`。正式用例在业务断言前调用一次。`case_run` 若带了 `expected_build`，读到的版本对不上时本次不会通过。渠道不支持时保留失败原因，不要手写版本号。界面上看不到的预期用 `case.nexus.fact(actual, expected)`；拿不到事实时传 `None`，这是前置不足。不要用 `on_page` 代替。
+`version()` 读取本机被测包并写入 `tested_build`；指定 `expected_build` 时运行时在业务写入前核验。Web 需要已配置的真实部署标识读取，不能手填版本。界面外事实先从本次真实返回的 ActionResult 用 `case.nexus.observed(result, path="...")` 提取信号，再 `case.nexus.fact(signal, expected)`；自造 actual、过期观察或未知字段不能判通过。拿不到历史事实不能现造，也不能用 `on_page` 代替。
 
 三类对象：
 
@@ -54,7 +64,7 @@ def run(case):
 |---|---|---|
 | `app`（`case.init(...)` 的返回值） | 是，一个应用一个 | 见 §3 |
 | `case.scout` | 否 | `wait(ms)`、`otp(account)`、`llm(prompt, text, schema)` |
-| `case.nexus` | 否 | `prep/do/check(title, source_ref="")`、`assert_equal(actual, expected, message="")`、`account(requirements=None, prefer=None)`、`note(text, **fields)`、`fail(message)` |
+| `case.nexus` | 否 | `prep/do/check(title, source_ref="", obligation="")`（obligation 仅 check）、`assert_equal(signal, expected, message="")`、`observed(result, path="value")`、`account(requirements=None, prefer=None)`、`note(text, **fields)`、`fail(message)` |
 
 `case` 上通过 `config`、`env`、`init`、`scout`、`nexus` 组织执行，`data` 保存本次输入和对象输出。`case.tap(...)`、`case.launch()` 这类写法不存在。写错方法名，运行时会报出相近的名字和可用列表，按提示改。
 
@@ -83,6 +93,7 @@ with case.nexus.do("使用邮箱验证码登录", source_ref="S1"):
 
 with case.nexus.check("登录后进入个人主页", source_ref="E1"):
     app.on_page("个人主页")
+    app.expect_state("个人主页.用户资料", "visible", True)
 ```
 
 上面的业务步骤、预期归属和断言都在用例文件里；`login()` 只是操作机制。若共享 helper 需要 `case_id` 才知道做什么，它就属于错误的集中式业务实现。
@@ -122,7 +133,7 @@ def run(case):
 - 前置里的「清理缓存 / 清除缓存 / 清除应用数据」，Android 用 `app.clear_cache()`。iOS 上这个方法会 `declined`，不要换别的命令绕过去，做不到就停下问；
 - 一个 `with` 块里只放这一步的动作；失败时 Workbench 定位到这个 title；
 - 新转换用例的每个原文条目用 `source_ref` 关联执行前从 `CASE_SOURCE` 读取的原文快照，helper 内动作继承当前作用域的 source_ref。静态映射不证明运行覆盖，运行覆盖也不等于业务断言通过；
-- 设备动作失败默认中止，保留实际 status/reason_code，不捕获失败后继续冒充成功。`check` 中必须实际执行 `on_page`、`expect`、`vlm(verdict="pass")` 或 `case.nexus.assert_equal(...)` 等注册断言。空 check、仅 screenshot/note 或成功的原生 Python `assert` 都不构成有效断言证据；
+- 设备动作失败默认中止，保留实际 status/reason_code，不捕获失败后继续冒充成功。`check` 中必须执行 `expect_text/state/count/value`、业务 `expect(prompt=...)`、`vlm(verdict="pass")` 或 `case.nexus.assert_equal(...)` 等真实业务断言；单独 `on_page` / `expect(page=...)` 只证明页面身份，不能覆盖原文业务预期。空 check、仅 screenshot/note 或成功的原生 Python `assert` 都不构成有效断言证据；
 - 补充证据用 `case.nexus.note("文字", 键=值)`，不要 `print`；
 - 账号用 `case.nexus.account()` 租用，默认使用服务端项目账号约束（旧 YAML 的 `account_requirements` 保留兼容）；需要时显式传 `requirements={"all": [...], "prefer": [...]}` 或 `prefer=[...]`。业务标签辅助排序，缺省或未命中不阻塞选号；实际使用数据时验证原文业务条件，不做全量库存确认。数据需求用 data_need 字符串留存。仓库不写账号密码、登录方式或验证码策略。
 
@@ -146,10 +157,11 @@ def run(case):
 | `uninstall()` `version()` | ✓ | ✓ | – | – | – |
 | `clear_cache()` | ✓ | declined | – | – | – |
 | `read_data(key)` `set_ime(ime)` | ✓ | – | – | – | – |
+| `hover(c, timeout_ms=5000)` | – | – | ✓ | – | – |
 | `reload()` `open_tab(url)` `switch_tab(i)` `upload(path, c)` `wait_ready(ms, c)` | – | – | ✓ | – | – |
 | `screenshot()` `sample(ms, interval)` `hierarchy()` `ocr(...)` `on_page(page)` `expect(page=, prompt=)` `expect_text/state/count/value(...)` `wait_for(...)` `vlm(...)` `vlm_frame(i, ...)` | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-`c` 表示控件，写 `page_key.control_id`。`tap` / `input` / `long_press` 可带 `index=`，取同一选择器命中的第几个（0 起，按屏幕顺序）。目前只有 Android 消费 `index`，其他渠道带它会直接 `declined`。所有方法返回 `ActionResult`（`ok`、`summary`、`status`、`data`），`vlm` 系列返回字符串。
+`c` 表示控件，写 `page_key.control_id`。`tap` / `input` / `long_press` 可带 `index=`，取同一选择器命中的第几个（0 起，按屏幕顺序）。Web `hover` 只接受唯一目标，timeout_ms 为 1..60000 的整数；需要包含该方法的 Scout 版本，调用成功不证明悬浮后的业务状态。`index` 目前只有 Android 消费，其他渠道带它会直接 `declined`。所有方法返回 `ActionResult`（`ok`、`summary`、`status`、`data`），`vlm` 系列返回字符串。
 
 ### 普通用例默认零模型调用
 

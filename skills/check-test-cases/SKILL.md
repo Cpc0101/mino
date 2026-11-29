@@ -5,6 +5,8 @@ description: 用 mino-scout check 检查用例的单文件业务归属、Scout A
 
 # 自检用例脚本
 
+复核页面身份冒充业务断言或全集漏测时读[人工纠正后的执行复核](../mino/references/feedback-driven-review.md)。
+
 自检只有一个入口：MinoScout 自带的 `mino-scout check`。单文件隔离规则是它的一种检查类型 `case_isolation`，不是随技能安装的独立 Python 工具，也不是第二套检查流程。
 
 ## 调试与正式检查
@@ -29,7 +31,7 @@ mino-scout check --require-cases .
 
 - `coverage.missing` 必须为空；否则继续实现，不得只凭 check 通过宣布完成。`coverage.verification_missing` 非空时继续正式验证或明确报告未验证。
 - 写脚本全集写齐必须满足 `coverage.all_implemented=true`；正式全集通过必须满足 `coverage.all_verified=true`。`implementation_complete`/`verification_complete` 表示当前阶段无未处理项，仍可能包含 `blocked_units`；`complete` 只是 implementation_complete 的兼容别名，不能拿来证明脚本已全部正式通过。
-- 每个 expected ID 必须出现在对应成品文件中，或有该 ID 自己的明确 blocked/failed/deferred 证据。
+- 每个 expected ID 必须核对成品文件和实际依赖；该 ID 的 blocked/failed/deferred 证据只解释缺口，不计实现完成。正式 Scout 静态准入、CASE_ACTIONS/CASE_KNOWLEDGE 与复合预期 obligation 仍须单独核对。
 - 不得用当前文件数反推 expected_total，也不得删除原文预期、空 wrapper 或中央 dispatcher 来消除差集。
 - 最终汇报写清 `完整实现 / expected_total`、`路径验证 / expected_total`、`正式通过 / expected_total`；三者不能互相替代。
 
@@ -76,6 +78,8 @@ mino-scout check --require-cases .
 | `check_empty` / `check_no_assertion` | `check` 只有标题或观察，没有有效断言 | 使用注册断言验证原文预期 |
 | `model_implicit` | `expect(prompt=...)` 未显式声明模型使用 | 固定文字/状态改用确定性断言；语义验证需 allow_model=True 和 MODEL_POLICY |
 | `model_policy` | 模型策略不是字面量、缺用途/引用/预算，或用例及共享模块使用了未允许的模型 | 默认 mode=off；确需语义判断时按 write-test-cases 的模型例外声明，运行时仍核对当前原文引用与预算 |
+| `check_page_only` | check 只有页面身份断言 | 增加原文业务状态、文字、数量或数据断言；页面到达放在前置/操作中 |
+| `assertion_constant` | 相等字面量制造成功断言 | 比较实际观察值与原文预期；不能用 1 == 1 凑通过 |
 | `check_assertion_unresolved` | helper 是否真正产生断言不能静态确认 | 运行后确认对应 check 有 assertion/result |
 | `source_remote/info` | 静态检查不读取 Feishu 原文；该提示对每条 `CASE_SOURCE` 固定出现 | 不是缺陷，保留 `CASE_SOURCE`，在 `case_run` 证据中核验原文映射与覆盖 |
 | `source_dynamic/warning` / `source_unmapped/warning` | 动态引用或覆盖无法静态确认 | 用执行记录确认覆盖；不能把未知当成已通过 |

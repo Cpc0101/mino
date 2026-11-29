@@ -43,9 +43,9 @@
 
 resolve 追加同一任务的核对事实，保留原 attempt 的 unknown 历史，不修改测试结论或解除资源隔离。并发冲突返回 409 时先读取原 attempt，不能重放结果未知的写入。
 
-`agent_workflow_get` 分列四阶段状态、消耗与剩余预算、coverage、全部调查历史、原任务、未核对写入及独立待办。coverage 至少包含 `expected`、`declared`、`implemented`、`path_validated`、`formal_verified`、`blocked`、`missing`、`verification_missing`、`blocked_units`、`next_units`、`implementation_complete`、`verification_complete`、`all_implemented` 和 `all_verified`。`missing` 是尚未实现的非终态条目；`verification_missing` 是尚无正式 Scout 证据的非终态条目。写脚本一轮先处理 `missing`，写齐后再处理 `verification_missing`。`implementation_complete`/`verification_complete` 表示当前阶段已无未处理项，但终态阻塞仍会出现在 `blocked_units`，不能据此说全集成功。只有 `all_implemented=true` 才能说脚本全集写齐，只有 `all_verified=true` 才能说正式全集通过；`complete` 仅为 `implementation_complete` 的兼容别名。若有 blocked，只能报告“已逐条收敛，仍有 N 条阻塞”并列出 ID。formal_verified 必须引用对应 Scout task_id 的断言与证据。源码实现完成、等待打包验证和正式验证通过分别表达。
+`agent_workflow_get` 分列四阶段、预算、历史与覆盖；`coverage` 分开 implemented/executed/fully_judged/formal_verified，并返回全量 `next_actions` 和前十项 `next_units`。missing 是未实现项；verification_missing 是没有可信完整判定的项。blocked/failed/deferred 不自动排除范围，修脚本、补数据、准备构建、复核差异和核对未知写仍是待办。只有 all_implemented 才能说全集写齐，testing_closed 才能说完整测试收尾，all_verified 才能说全部通过；debug 和人工进度字符串不贡献正式通过。
 
-每批处理 5–10 条，完成一批后立即从 `coverage.next_units` 取下一批自动继续，不需要用户重复说“继续”。写脚本阶段只有 `all_implemented=true` 才能说脚本全集写齐；正式测试阶段只有 `all_verified=true` 才能说正式全集通过。`implementation_complete`/`verification_complete` 只用于判断当前阶段是否还有未处理项，存在 `blocked_units` 时必须逐条列出。任何阶段都可在所有剩余条目已有明确阻塞/失败/延期结论、需要用户提供业务数据或决策、设备/Scout 不可用、或预算确实耗尽时交付当前进度。预算耗尽也必须报告 `已完成/expected_total` 和全部剩余 ID，不得说“全部完成”。
+每批处理 5–10 条，完成一批后立即按 `coverage.next_actions` 的 stage/action 取下一批自动继续，不需要用户重复说“继续”。写脚本阶段只有 `all_implemented=true` 才能说脚本全集写齐；正式测试阶段只有 `all_verified=true` 才能说正式全集通过。`implementation_complete`/`verification_complete` 只用于判断当前阶段是否还有未处理项，存在 `blocked_units` 时必须逐条列出。任何阶段都可在所有剩余条目已有明确阻塞/失败/延期结论、需要用户提供业务数据或决策、设备/Scout 不可用、或预算确实耗尽时交付当前进度。预算耗尽也必须报告 `已完成/expected_total` 和全部剩余 ID，不得说“全部完成”。
 
 ## 时间预算与用户求助
 
