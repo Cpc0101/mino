@@ -60,3 +60,11 @@ Jira/Meego 自动回写遇到429保存Retry-After，下次守护线程/节点重
 旧Allure源与报告不可变。具有明确execution_unit_id的原Scout记录重新封存source_v2_源；缺实例身份明确report_source_execution_identity_missing，不猜矩阵行、不从摘要补造通过。新源、HTML与ZIP仍与生成资产同处本地库。
 
 Allure库报告采用allure_library.v2绑定：生成阶段关闭默认外发统计，独立iframe内的Storage仅驻留该报告页面内存，CSP只准内嵌/data/blob资源；不增加allow-same-origin，不读取Workbench凭据。旧封存HTML/ZIP不可变，新格式生成新报告。
+
+## Web 跨源 iframe 与批量遍历
+
+跨源 iframe（支付地址表单、第三方登录、风控挑战页）是普通 UI 组件，不因同源限制放弃用例。`app.hierarchy()` 会在每个跨源子 frame 内采集并合并节点，附带 `frame_path`、`frame_selectors`、`frame_url`、`cross_origin`、`node_ref`、`snapshot_id`；`bounds`/`center` 已平移到整页坐标。`observation` 里 `cross_origin_frames_hidden`（无布局盒）与 `cross_origin_frame_errors`（detached、选择器不唯一、`evaluate` 失败）分开计数，只有后者才置 `missing=["cross_origin_frame"]`。
+
+三种用法：`app.tap_node(node)` / `app.fill_node(node, text)` 按观察节点操作（`<select>` 自动 `select_option`，stale 返回 `stale_node_ref` 的 blocked）；`app.frame([...选择器链])` 返回 `_FrameScope`，限定到该 frame 内 `tap/input/fill/tap_text/wait/hierarchy/text`；`app.tap/app.input/app.hierarchy(..., frame=[...])` 在既有动作上传 frame 链。选择器链用 `iframe[id|name|title|src]` 唯一者优先，否则 `iframe >> nth=N`；多级按外到内。`frame=` 只支持 Web，其他平台返回 `web_capability_platform_invalid`。真实验证码或银行 3DS 跳顶层仍按业务前置，不属于 frame 兼容。详见 `docs/web-cross-origin-frames.md`。
+
+批量遍历不要复制脚本：用 `case_run.case_matrix` 按脚本路径列 `{id,inputs}` 行，同一 `case_id` 每行独立 execution unit，行数上限 10000。遍历任务另加 `case_wall_budget_sec`（0 保持单例默认，范围 0..86400，矩阵展开后统一裁剪，用例自带更短值优先），让卡住的单个数据行收口为 blocked 而不是拖住整批。并行度由 `MINO_WEB_PLAYWRIGHT_LANES`（节点 lane 池，默认 8，1..64）、`MINO_WEB_RUN_MAX_LANES`（单 run 预留上限，默认 8）、`MINO_WEB_LANE_WAIT_SEC`（抢 lane 排队，默认 30，0..300）共同决定，有效并行 = min(该 SN 用例数, run 上限, 空闲 lane)。lane 池按节点共享，run/debug/script/headed/headless 不另开容量；完成顺序轮转交错，进度按 `case_receipts` / `observability.active_cases` 看，不用「前几个商品」判断。需求测试与全场景遍历是两类任务：前者逐条原文断言、默认预算；后者用矩阵展开、压单例上限、并行消化总量，部分超时不等于整批通过。详见 `docs/data-sweep-runs.md`。

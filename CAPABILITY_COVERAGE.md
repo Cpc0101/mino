@@ -168,7 +168,7 @@ Mino 的核心链路是：**Agent 理解测试需求并编写 Python 脚本 → 
 | ID | 能力 | 等级 | 当前可交付范围与主要缺口 | 证据 |
 |---|---|---:|---|---|
 | E01 | 指定用例触发与状态查询 | 3 | `case_run`、`task_get`、用例状态、失败原因和执行摘要 | [N1]、[N2]、[N10] |
-| E02 | 按需求选择与批量执行 | 2 | `script_targets` / `script.list`；基线一次最多 100 条，顺序执行受长任务限制 | [N2] |
+| E02 | 按需求选择与批量执行 | 2 | `script_targets` / `script.list`；基线一次最多 100 条，顺序执行受长任务限制。本地增强另有 Web 多 lane 并行与 run 级单例墙钟上限（见第 10 节，未发布未验收） | [N2] |
 | E03 | 设备互斥与资源占用管理 | 1 | 提交基线没有完整设备互斥租约；技能中的 `executable` / isolation 不能替代实现 | [N2]、[N3]、[S3] |
 | E04 | Web 四槽并发与多节点扩展 | 1 | 技能声明每 Scout 四个 Web 会话；默认基线未形成可靠槽位准入闭环 | [S3]、[N2] |
 | E05 | 可靠长批次与故障恢复 | 1 | `waitUntil` 顺序派发可借用；持久调度、重启恢复和 ACK 核对未在提交基线闭环 | [N2] |
@@ -418,6 +418,10 @@ pretest.py / posttest.py         可选项目级钩子
 | 强原文覆盖与有效断言门禁 | Scout `script_validation.py`、运行时 source_ref / `assert_equal` | C07 / D05 / D07 | 无断言不 pass、失败锁存、漏条款拒绝、数值比较有证据 |
 | 任务列表与记录展示 | 新执行 routes、Workbench task / record 页面 | E07 / F03 | 列表、汇总、状态与详细记录一致；不是空数组骨架 |
 | MCP 扩展与确认流程 | Nexus `mcp.ts`、`mcp_confirm.ts` | A04、E06 / E08 / E09 | 工作区 29 个工具与真实发布 `tools/list` 一致，确认与权限有效 |
+| Web 跨源 iframe 作用域 | Scout `platform/web/dom_hierarchy.py`、`playwright_context.py`、`playwright_locators.py`、`runtime/script_exec.py`；Nexus `locator_platforms.py`、`hierarchy_slots.py` | C04 / E04 的 Web 定位可靠性 | 跨源子 frame 可观察、按 `node_ref` 操作、`frame=` 限定作用域；隐藏与真实失败分开计数；stale 节点返回 blocked 而非重试；真实验证码/3DS 仍按业务前置 |
+| Web 多 lane 并行执行 | Nexus `loop/case_exec.py`（轮转切分、按预留 lane 定 worker 数）、`resources/device_admission.py`（多 lane 预留与占用核对） | E02 / E04 | 同一 SN 多个用例并行；有效并行 = min(用例数, run 上限, 空闲 lane)；非 Web 仍串行；完成顺序轮转交错，进度按 execution unit 读 |
+| run 级单例墙钟上限 | Nexus `api/rCaseRunner.py`（`case_wall_budget_sec`）、`loop/case_runner.py`（矩阵展开后裁剪） | E02 / E05 | 0 保持默认；正数覆盖全批，单例更短值优先；超时转 blocked 且不算通过；遍历与需求测试用不同预算 |
+| Web lane 排队等待与续租 | Scout `server_comm/script_records.py`（锁外排队）、`platform/web/web_v5.py`；Nexus `casework/execution_resources.py`（按 run/sn/package 续租） | E04 / E05 | lane 满不立即判忙；等待有上限（默认 30s）；兄弟 lane 互不继承租约；隔离 lane 不被续租掩盖 |
 
 涉及跨仓库协议的增强应作为同一条端到端链路验收，不能只上线一端后提高评分。本地文件路径按核查时记录，不承诺下一发布的文件名或接口数量。
 
