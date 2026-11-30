@@ -80,12 +80,12 @@ build_verification=not_verified 表示被测构建只记录了预期值，尚未
    ```
 
    `case_ids` 为空表示该需求目录下全部脚本。未登记需求先 `requirement_save`。Nexus 不拉仓；Scout 用本机 git 凭据拉。
-5. 记录返回的 task_id、case/session/attempt 与原执行 node_id，轮询 `task_get`，间隔 ≥5s。Scout 接单 `accepted`、Nexus queued/running 都不是测试通过。同一 attempt 重复投递不执行第二次；修改脚本后的受控重跑是新 attempt，不能覆盖前次证据。
+5. 记录返回的 task_id、case/session/attempt 与原执行 node_id，优先 `task_snapshot` 读取有界快照，再用 `task_wait(after_version=version, timeout_sec=20)` 等待进度变化。工具尚不可用时才退回只读 `task_get`（间隔 ≥5s），不以 shell sleep 替代。Scout 接单 `accepted`、Nexus queued/running 都不是测试通过。同一 attempt 重复投递不执行第二次；修改脚本后的受控重跑是新 attempt，不能覆盖前次证据。
 6. 证据用 `session_events`，按返回的 `next_seq` 继续读取，不能只看第一页。截图用 `session_screenshot`；大节点树/原文快照可能在 JSON artifact 中，使用 `session_artifact` 按 offset/length 分段读取并核对 MIME、长度、哈希。RPC `record.*` 是 Nexus 与 Scout 之间的内部契约，不假设它们是已安装的 MCP 工具。
 
 | `task_get.status` | 动作 |
 |---|---|
-| `queued` | 等 5s 再查；不重复 `case_run` |
+| `queued` | 用原 version 等待变化；不重复 `case_run` |
 | `running` | 可读事件；不打断、不改脚本 |
 | `pass` | 汇报通过 |
 | `fail` | 先看回执 `disposition`，再按归属处理；不要把所有失败都重跑 |
@@ -237,3 +237,15 @@ build_verification=not_verified 表示被测构建只记录了预期值，尚未
 派单时冻结同一批完整 SHA，不逐例解析漂移分支。原文变动重新读取并创建对应新 workflow；输入/环境/目标变动需要新准入。首次派单可为整个全集确定默认目标；跨应用/多环境/多构建必须在初始化传完整 target_matrix。每例仅从同 owner/project/workflow/source_read/hash、登记 admission、目标、提交与输入的最新回执归约，不借历史其他任务的 PASS 补本次缺口。新准入立即重开旧通过；同例不同目标须全部有证据。
 
 核对 `case_body_started`、`execution_evidence.admission`、原文 atom_counts、关键知识 required_refs/used_refs、contract_hash/source_text_hash 和实测构建。分别报告 implemented、executed、fully_judged、formal_verified；worker 启动、debug、准备、accepted 或截图出现都不证明正式用例已执行/通过。旧脚本报告缺新契约不升级为新门禁已验收。引用已使用的知识只证明结构化绑定，不证明自然语言语义已全部正确理解。
+
+
+## 长耗时矩阵执行
+
+- 输入素材类型、有效期和哈希在矩阵中固定，先 `case.flow.validate_inputs(schema)`；结构校验不证明素材确实满足业务要求，还须真实探针。
+- 共同前置用 `case.flow.require(name, probe, shared=True)`；同任务/目标/账号/源码范围只缓存失败，成功仍回读。阻塞结果不贡献正式通过。
+- 一个代表性调试路径稳定后，关闭debug并取得停止/版本检查点，固定完整commit，用现有case_matrix正式执行；Web先2–4路，不另造商品执行器。
+- `run_wall_budget_sec` 是全任务SLA；`case_wall_budget_sec` 是单例上限；`phase_budgets` 在 `case.flow.phase` 内启用。0总预算按实际保留lane估算，未知时按1路，短预算导致blocked，不缩小覆盖。
+- 阶段检查点绑定本轮task/attempt/输入/脚本/账号。完成必须传本次观察 `phase.complete(outputs={...}, evidence=signal)`，阶段完成不代替正式断言。续跑明确 `source_context={parent_task_id,purpose:"resume"}`；`phase.reconcile(probe,expected=...)` 先回读历史对象，仅核验后复用ID，绝不自动回放写。
+- 写未知仍停止并保留隔离；只读对账、旧执行停止和资源释放是三个不同事实。不能换request或节点绕过。
+- 报告只读 `task_snapshot(status=...,phase=...)`，分页用next_offset；等待用task_wait/debug_case_wait的游标。查询不会启动执行，超时不会取消任务。
+- `session_network` 按URL/method/status_code/phase分页读取原Scout证据，next_seq是更新游标，按request_id合并；curl仅复制导出，脱敏凭据需重新提供，body_omitted/capture_gap不代表完整采集。

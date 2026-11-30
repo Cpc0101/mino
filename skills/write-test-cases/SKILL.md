@@ -225,3 +225,8 @@ def run(case):
 进度分别报告：`expected_total`、已声明、草稿、完整实现、路径验证、正式执行，以及正式通过／失败／阻塞／未执行。每项附版本与证据；文件数和 `completed` 不能替代完成用例数或通过数。每批结束都读取 `agent_workflow_get.coverage`，不能凭记忆判断是否还有用例。
 
 正式提交前在编写工作区运行 `mino-scout check --require-cases .`。error 或 warning 必须处理后重新检查；`source_remote/info` 是检查边界，不要求消除。这个正式门禁不阻止向调试会话提交观察片段。调试片段仍遵守 Scout API、设备路由、错误停止及证据要求。
+
+
+## 长流程边界
+
+共同流程稳定后转固定commit矩阵正式执行，不对全部商品持续逐条debug。阶段使用 `case.flow.phase(name, timeout_sec=...)`；输入结构用 `case.flow.validate_inputs(schema)`，业务有效性用真实观察。`phase.complete(outputs={"order_id":...}, evidence=signal)`只保存阶段证据，不给整例补PASS。`phase.reconcile(probe, expected=...)`只在新鲜回读断言后复用历史对象，不自动跳过或重发未知写。共同环境失败用 `case.flow.require(...,shared=True)`。debug等待优先debug_case_wait，超时保留原request和执行；源码改动会改变恢复键，不拼接不同版本结果。
