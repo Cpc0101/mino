@@ -70,6 +70,41 @@ class CodexGuardTests(unittest.TestCase):
         path = Path(self.temp.name) / "codex" / "hooks" / "mino-test-runs" / f"{key}.json"
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def test_execute_only_profile_survives_continuation_and_blocked_checkpoint(self) -> None:
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only")
+        self.post(self.continuation())
+        original = {"session_id": "fixture-qa", "tool_name": "mcp__mino__agent_workflow_init"}
+        self.assertIn("deny", self.run_hook("mino_pre_tool_use.py", original).stdout)
+        response = {"workflow_id": "wf-1", "case_order": "source_desc",
+                    "next_action": {"action": "blocked", "case_id": "C99", "reason_code": "script_binding_missing"}}
+        payload = {"session_id": "fixture-qa", "tool_name": "mcp__mino__agent_workflow_get",
+                   "tool_input": {"workflow_id": "wf-1", "section": "execution", "case_order": "source_desc"},
+                   "tool_response": response}
+        self.assertEqual(self.run_hook("mino_post_tool_use.py", payload).returncode, 0)
+        payload["tool_input"]["section"] = "work_package"
+        payload["tool_response"]["next_action"]["case_id"] = "C98"
+        self.assertEqual(self.run_hook("mino_post_tool_use.py", payload).returncode, 0)
+        self.post(self.continuation(state_token="another"))
+        self.assertEqual(self.ledger()["next_units"], ["C98"])
+        self.assertTrue(self.ledger()["blocked"])
+        self.assertIn("deny", self.run_hook("mino_pre_tool_use.py", original).stdout)
+        prompt = self.run_hook("mino_user_prompt_submit.py", {"session_id": "fixture-qa"})
+        self.assertIn("source_desc", prompt.stdout)
+        self.assertNotIn("block", self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa"}).stdout)
+
+    def test_execute_only_bounds_discovery_but_not_execution_checkpoints(self) -> None:
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only")
+        base = {"session_id": "fixture-qa", "tool_name": "mcp__mino__cli_query"}
+        for cmd in (["help"], ["schema", "sheets.cells-get"], ["sheets", "--help"]):
+            self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
+                **base, "tool_input": {"plugin": "feishu", "command": cmd}}).stdout, "")
+        self.assertIn("discovery budget exhausted", self.run_hook("mino_pre_tool_use.py", {
+            **base, "tool_input": {"plugin": "feishu", "command": ["sheets"], "options": {"help": True}}}).stdout)
+        actual = {"plugin": "feishu", "command": ["sheets", "+cells-get"], "options": {"range": "A42:A42"}}
+        self.assertEqual(self.run_hook("mino_pre_tool_use.py", {**base, "tool_input": actual}).stdout, "")
+
     def test_check_does_not_create_files(self) -> None:
         result = guard.inspect_guard(self.hooks)
 

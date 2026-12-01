@@ -9,6 +9,8 @@ import sys
 import time
 from pathlib import Path
 
+import mino_continuation as continuation
+
 EXECUTE_ONLY_BLOCKED = {
     "mcp__mino__case_source_read",
     "mcp__mino__case_source_save",
@@ -93,6 +95,55 @@ def execute_only_violation(payload: dict, state: dict) -> bool:
     return False
 
 
+def repeated_discovery(payload: dict, state: dict) -> bool:
+    if state.get("profile") != "execute-only":
+        return False
+    name, args = payload.get("tool_name"), payload.get("tool_input")
+    if not isinstance(args, dict):
+        return False
+    if name == "mcp__mino__agent_guide":
+        category = "guide:" + repr(args.get("detail"))
+    elif name == "mcp__mino__cli_query" and args.get("plugin") == "feishu":
+        command, options = args.get("command"), args.get("options") or {}
+        discovery = (isinstance(command, list) and
+                     any(x in ("help", "schema", "inspect", "--help") for x in command))
+        if not discovery and not (isinstance(options, dict) and options.get("help") is True):
+            return False
+        category = "feishu-command-discovery"
+    elif name in LOCAL_TOOLS:
+        command = args.get("cmd", args.get("command", ""))
+        if not isinstance(command, str) or not (
+            re.match(r"^\s*(?:rg|find|grep|git grep)\s", command)
+            or re.match(r"^\s*python3?\s+\S*check_updates\.py(?:\s|$)", command)
+        ):
+            return False
+        category = "local-read:" + json.dumps(args, sort_keys=True, ensure_ascii=False)
+    else:
+        return False
+    key = continuation.session_key(payload.get("session_id"))
+    if not key:
+        return False
+    path = continuation.hooks_dir() / "mino-test-runs" / f"{key}.discovery.json"
+    now = time.time()
+    window = 300
+    recent = {k: [t for t in v if now - window <= t <= now]
+              for k, v in continuation.read_json(path).items()
+              if isinstance(v, list) and all(type(t) in {float, int} for t in v)}
+    recent = {k: v for k, v in recent.items() if v}
+    digest = hashlib.sha256(category.encode()).hexdigest()
+    attempts = recent.get(digest, [])
+    if len(attempts) >= 3:
+        return True
+    if len(recent) >= 128 and digest not in recent:
+        return False
+    recent[digest] = [*attempts, now]
+    try:
+        continuation.atomic_write(path, recent)
+    except OSError:
+        return False
+    return False
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -108,7 +159,8 @@ def main() -> int:
     blocked_browser = tool_name.startswith(NODE_REPL_PREFIX) and browser_automation(payload)
     blocked_environment = local_nexus_discovery(payload)
     blocked_redesign = execute_only_violation(payload, state)
-    if blocked_ui or blocked_browser or blocked_environment or blocked_redesign:
+    blocked_discovery = not (blocked_ui or blocked_browser or blocked_environment or blocked_redesign) and repeated_discovery(payload, state)
+    if blocked_ui or blocked_browser or blocked_environment or blocked_redesign or blocked_discovery:
         reason = (
             "Mino target UI work must use Mino MCP debug_case/debug_case_execute "
             "for local authoring, or case_run for formal execution, routed to Mino Scout. "
@@ -116,6 +168,12 @@ def main() -> int:
             "Do not bypass this guard through shell commands or another automation tool. "
             "Call agent_guide and use Scout; deactivate this session guard when the user switches to a non-testing task."
         )
+        if blocked_discovery:
+            reason = (
+                "Mino execute-only discovery budget exhausted. Use the existing execution checkpoint or "
+                "report which binding, source range, or UI fact is missing. Do not retry with cosmetic argument "
+                "changes, scan unrelated paths, or restart preflight."
+            )
         if blocked_redesign:
             reason = (
                 "This session is execute-only: the user already locked the case source, workflow, and scripts. "

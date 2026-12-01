@@ -21,9 +21,23 @@ def main() -> int:
     tool_name = str(payload.get("tool_name") or "")
     if not tool_name.startswith("mcp__mino__"):
         return 0
+    tool_input = payload.get("tool_input")
+    if (tool_name == "mcp__mino__agent_workflow_get" and isinstance(tool_input, dict)
+            and tool_input.get("section") in {"execution", "work_package"}
+            and state.read_json(state.marker_path(session_id)).get("profile") == "execute-only"):
+        view = state.find_execution_view(payload.get("tool_response"))
+        if view is not None and view.get("workflow_id") == tool_input.get("workflow_id"):
+            state.record_execution_view(session_id, tool_input, view)
+            return 0
     envelope = state.normalize_envelope(state.find_continuation(payload.get("tool_response")))
     if envelope is None:
         return 0
+    ledger = state.read_ledger(session_id)
+    if (ledger.get("execution_checkpoint") and ledger.get("workflow_id") == envelope["workflow_id"]
+            and not (envelope["terminal"] or envelope["paused"])):
+        return 0
+    if ledger.get("workflow_id") != envelope["workflow_id"]:
+        envelope.update(execution_checkpoint=False, execution_query={})
     state.update_from_response(session_id, envelope)
     return 0
 

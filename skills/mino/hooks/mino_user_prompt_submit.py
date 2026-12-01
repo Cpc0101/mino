@@ -23,7 +23,7 @@ def main() -> int:
         context = state.steer_context(ledger)
     elif state.marker_active(session_id):
         marker = state.read_json(state.marker_path(session_id))
-        context = (
+        context = state.execution_context({"workflow_id": marker.get("workflow_id", ""), **ledger}) if marker.get("profile") == "execute-only" else (
             "【Mino 测试会话】本会话属于已启用的 Mino 测试任务，workflow_id="
             f"{marker.get('workflow_id') or '（用 agent_workflow_get 确认）'}。"
             "回答用户消息前先调用 agent_workflow_get 确认原任务状态；这条消息不是取消信号。"

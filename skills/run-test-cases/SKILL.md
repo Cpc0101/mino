@@ -13,11 +13,13 @@ description: 通过 Nexus 运行已写好的用例，读取执行 Scout 的记�
 
 ## 执行准备 ≠ 理解需求
 
-execute-only（用例已锁定、只需执行并回写）时，下列动作都属于**执行准备**，不得把它们登记成 `analysis` / 理解需求，也不得据此新建或重开 workflow：
+execute-only（用例已锁定、只需执行并回写）先读一份有界回执：`agent_workflow_get(workflow_id=<原 ID>, section="execution", environment=<已选环境>, app_id=<已选应用>, limit=5)`。用户要求从表尾逐条执行时加 `case_order="source_desc"`；从表头用 `source_asc`。用户指定飞书目标表时传 `expected_sheet_id`，知道 spreadsheet token 也一并传 `expected_spreadsheet_token`；源码只锁了 CSV 或其他表则报错，不能借用其行序/行号写回。保留同一查询，下次压缩或续接时直接复用，不重复跑预检、查 guide、扫仓库、读旧 CSV、重建行号映射。
 
-- 读取已锁定工作流的 `expected_units`、`coverage`、原文快照和用例 ID 清单；
-- 读取飞书原文只为拿到用例编号/范围与脚本映射，不重新解读需求或产出新用例；
-- 核对 `script_targets`、脚本 revision、应用/端/环境、执行输入与账号/数据前置。
+- 以回执 `next_action` 为准：`run_formal` 用返回的单条 ID、目标和固定 revision；`run_full_manifest` 用原计划分项的完整配方。两者都传返回的 `client_request_id`；派发回执丢失时先查原工作流，有原正式 task ID 就等待它，否则只可用原 ID 和原参数进行有界幂等恢复。严格串行只派首条，不用普通 coverage 的头部待办替代。
+- 需要首条的判定口径或项目事实时，用同一查询参数请求 `section="work_package"`。锁定原文、验证计划、已审核且适用的项目记忆、历史导航和当前账号库存的证明力度不同。账号库存不证明当前角色或登录，历史入口不证明当前环境可达；可复用数据或能力不等于完整脚本。缺上下文不重读全量需求，也不扩大 execute-only 范围。
+- `blocked` 原样说明用例、原因码和需要补的绑定或前置，不能把人工用例当成自动化脚本，不能推断脚本 SHA、猜表行或改范围。目标/表位置无法核实时不要试跑；封存的多用例计划不能硬拆为逐条。独立调度也不能绕过用户明确的严格顺序。
+- 只对 `writeback_candidates` 中已判定的用例调用 `case_sheet_writeback`（带原 `agent_task_id`、锁定 workflow/用例/目标及明确的结果列和表头；优先用候选里的锁定列绑定，缺失时不猜；失败备注描述正式发生的差异）。Nexus 核对当前编号、表头和结果格，持久登记后写入并回读值与颜色；只有 `confirmed` 才是交付成功。已确认则跳过。未知或超时用 `case_sheet_reconcile`；没有回写 ID 先按原 workflow/用例列出回执，再带原 ID 只读核对。严格逐条且要求回写时，先确认当前已判定条目的回写再派下一条；无法确认则带回执报告该条未回写。无候选、未判定、缺前置、技术失败都不着色；不要用 CLI 手工拼写入，也不要重放未知写。
+- 探查必须有本条待证事实；初查加一次有新线索的复核仍无结果就记录已查路径、缺口和解除条件。不能换关键词/猜 URL 扫路由，或反复查 help。旧服务若不支持有界回执，应清楚报告；不能回退为无边界搜索。
 
 准备阶段对外上报的 `phase` 必须在已声明的活动集合内（如 `preparation` / `verification`）。**禁止**在 execute-only 中创建或重开 workflow、执行 `agent_workflow_init`、产生 `analysis` / `case_design` / `authoring` 活动，或上报 `phase=analysis`/「理解需求」。缺原工作流、锁定来源或脚本版本绑定时，报告具体缺口（缺哪个 ID/字段），不要用“重新理解需求”兜底，也不要静默扩成分析或编写任务。
 
@@ -293,5 +295,5 @@ build_verification=not_verified 表示被测构建只记录了预期值，尚未
 - `run_wall_budget_sec` 是全任务SLA；`case_wall_budget_sec` 是单例上限；`phase_budgets` 在 `case.flow.phase` 内启用。0总预算按实际保留lane估算，未知时按1路，短预算导致blocked，不缩小覆盖。
 - 阶段检查点绑定本轮task/attempt/输入/脚本/账号。完成必须传本次观察 `phase.complete(outputs={...}, evidence=signal)`，阶段完成不代替正式断言。续跑明确 `source_context={parent_task_id,purpose:"resume"}`；`phase.reconcile(probe,expected=...)` 先回读历史对象，仅核验后复用ID，绝不自动回放写。
 - 写未知仍停止并保留隔离；只读对账、旧执行停止和资源释放是三个不同事实。不能换request或节点绕过。
-- 报告只读 `task_snapshot(status=...,phase=...)`，分页用next_offset；等待用task_wait/debug_case_wait的游标。查询不会启动执行，超时不会取消任务。
+- 报告只读 `task_snapshot(status=...,phase=...)`，分页用next_offset；执行等 task_wait；调试命令用 debug_case_wait(client_request_id=原请求, terminal_only=true)，超时沿用原请求及 next_version。旧 Scout 不支持时说明原因，仅在明确可用时低频查同一请求；不混用日志、临时文件与 shell sleep。查询不会启动或取消执行。
 - `session_network` 按URL/method/status_code/phase分页读取原Scout证据，next_seq是更新游标，按request_id合并；curl仅复制导出，脱敏凭据需重新提供，body_omitted/capture_gap不代表完整采集。

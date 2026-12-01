@@ -88,7 +88,10 @@ def activate(session_id: str, workflow_id: str = "") -> None:
     path = marker_path(session_id)
     if path is None:
         return
+    previous = read_json(path) if marker_active(session_id) else {}
     payload = {"session_id": session_id, "expires_at": time.time() + MARKER_TTL_SECONDS}
+    if previous.get("profile") == "execute-only":
+        payload["profile"] = "execute-only"
     if workflow_id:
         payload["workflow_id"] = workflow_id
     atomic_write(path, payload, 0o600)
@@ -148,6 +151,44 @@ def find_continuation(value: Any, depth: int = 0) -> dict | None:
     return None
 
 
+def find_execution_view(value: Any, depth: int = 0) -> dict | None:
+    if depth > 8:
+        return None
+    if isinstance(value, str):
+        parsed = _parse(value)
+        return find_execution_view(parsed, depth + 1) if not isinstance(parsed, str) else None
+    if isinstance(value, dict):
+        if isinstance(value.get("workflow_id"), str) and isinstance(value.get("next_action"), dict) and "case_order" in value:
+            return value
+        items = value.values()
+    elif isinstance(value, list):
+        items = value[:64]
+    else:
+        return None
+    for item in items:
+        found = find_execution_view(item, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+def record_execution_view(session_id: str, query: dict, view: dict) -> None:
+    action = view["next_action"]
+    unit = str(action.get("case_id") or "")[:128]
+    reason = str(action.get("reason_code") or "")[:128]
+    pending = action.get("action") in {"run_formal", "run_full_manifest", "wait_formal"}
+    checkpoint = [view["workflow_id"], query.get("case_order", "locked"),
+                  action.get("action"), unit, reason, action.get("task_id"), action.get("revision")]
+    token = hashlib.sha256(json.dumps(checkpoint, ensure_ascii=False).encode()).hexdigest()
+    args = {k: v[:128] for k, v in query.items()
+            if k in {"case_order", "environment", "app_id", "surface", "expected_sheet_id",
+                     "expected_spreadsheet_token"} and isinstance(v, str)}
+    update_from_response(session_id, {"workflow_id": view["workflow_id"], "state_token": token,
+        "required": pending, "blocked": action.get("action") == "blocked", "paused": False, "terminal": False,
+        "next_action": f"{action.get('action', '')}: {unit}", "next_units": [unit] if unit else [],
+        "reason": reason, "execution_query": args, "execution_checkpoint": True})
+
+
 def normalize_envelope(raw: Any) -> dict | None:
     if not isinstance(raw, dict):
         return None
@@ -195,13 +236,28 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
         ledger["stagnant_continuations"] = int(ledger.get("stagnant_continuations") or 0)
     write_ledger(session_id, ledger)
     if envelope["terminal"] or envelope["paused"] or envelope["blocked"]:
-        deactivate(session_id)
+        marker = read_json(marker_path(session_id))
+        if envelope["terminal"] or marker.get("profile") != "execute-only":
+            deactivate(session_id)
     else:
         activate(session_id, envelope["workflow_id"])
     return ledger
 
 
+def execution_context(ledger: dict) -> str:
+    workflow_id = ledger.get("workflow_id", "")
+    query = ledger.get("execution_query", {})
+    detail = json.dumps({**query, "section": "execution", "workflow_id": workflow_id}, ensure_ascii=False)
+    return (
+        "【Mino 仅执行续接】用 agent_workflow_get(" + detail + ") 读取固定的首条与唯一下一动作。"
+        "用户已给表序时沿用 case_order；只有拿到派单绑定才执行。"
+        "不要重新预检、读需求、扫描仓库或回到编写阶段；缺口直接报告。"
+    )
+
+
 def steer_context(ledger: dict) -> str:
+    if read_json(marker_path(ledger.get("session_id", ""))).get("profile") == "execute-only":
+        return execution_context(ledger)
     goal = ledger.get("original_goal") or "（未记录）"
     action = ledger.get("next_action") or "调用 agent_workflow_get 读取 recovery.next_actions"
     units = ", ".join(ledger.get("next_units") or []) or "按 workflow 状态继续"
@@ -219,6 +275,8 @@ def steer_context(ledger: dict) -> str:
 
 
 def stop_reason(ledger: dict) -> str:
+    if read_json(marker_path(ledger.get("session_id", ""))).get("profile") == "execute-only":
+        return execution_context(ledger)
     goal = ledger.get("original_goal") or "（未记录）"
     action = ledger.get("next_action") or "调用 agent_workflow_get 读取 recovery.next_actions"
     units = ", ".join(ledger.get("next_units") or []) or "按 workflow 状态继续"

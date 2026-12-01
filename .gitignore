@@ -42,3 +42,6 @@ __pycache__/
 # Codex hook 运行时状态，不入库。
 /skills/mino/hooks/mino-test-runs/
 /skills/mino/hooks/mino-test-sessions/
+
+# 本地测试与审计文档，不随仓库分发。
+docs/
