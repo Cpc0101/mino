@@ -333,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     target = Path(args.path).expanduser() if args.path else default_hooks_path()
     try:
+        if args.profile and not args.activate_session:
+            raise ValueError("--profile 只能与 --activate-session 一起使用")
         if args.activate_session:
             result = set_session(target, args.activate_session, True, args.profile)
         elif args.deactivate_session:
