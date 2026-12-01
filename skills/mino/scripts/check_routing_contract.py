@@ -2,6 +2,7 @@
 """在临时目录核对路由安装和显式测试会话 guard，不改用户配置。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from install_codex_guard import GUARD_SCRIPT, _apply, _remove, inspect_guard, set_session
+from install_codex_guard import GUARD_FILENAME, source_text, _apply, _remove, inspect_guard, set_session
 from install_routing_policy import PolicyConflict, _apply as apply_policy, inspect_policy
 
 
@@ -23,7 +24,7 @@ def main() -> int:
         assert inspect_guard(hooks)["state"] == "current"
         assert json.loads(hooks.read_text())["hooks"]["PreToolUse"][0]["matcher"] == "other"
         script = root / "hooks" / "mino_pre_tool_use.py"
-        assert script.read_text() == GUARD_SCRIPT
+        assert script.read_text() == source_text(GUARD_FILENAME)
         checks += 3
 
         def denied(payload: object) -> bool:
@@ -41,8 +42,45 @@ def main() -> int:
         assert not denied({**ui, "tool_name": "mcp__node_repl__js", "tool_input": {"code": "2 + 2"}})
         assert denied({**ui, "tool_name": "mcp__node_repl__js", "tool_input": {"code": "import('playwright')"}})
         assert denied({**ui, "tool_name": "mcp__codex_app__capture_screen_context"})
-        checks += 9
-        marker = next((root / "hooks" / "mino-test-sessions").glob("*.json"))
+        for tool, command in [
+            ("exec_command", "python3 -c 'import sqlite3; sqlite3.connect(\"~/.mino/nexus/mino.db\")'"),
+            ("functions.exec", "await tools.exec_command({cmd: 'curl http://127.0.0.1:50104/health'})"),
+            ("mcp__mino__run_command", "curl https://nexus.minocc.top:8443/mcp"),
+            ("read_file", "/Users/fixture/.codex/auth.json"),
+            ("shell_command", "find ~/.local/share/mino/nexus -type f"),
+            ("exec_command", "curl https://nexus.minocc.top/mcp"),
+        ]:
+            assert denied({**ui, "tool_name": tool, "tool_input": {"command": command}}), command
+            assert not denied({**ui, "session_id": "ordinary-development", "tool_name": tool,
+                               "tool_input": {"command": command}}), command
+        for tool, command in [("exec_command", "mino-scout status"),
+                              ("read_file", "tests/REQ/C1.py"),
+                              ("read_file", "/Users/fixture/.codex/config.toml"),
+                              ("mcp__mino__agent_task_get", "fixture-task"),
+                              ("mcp__mino__debug_case_execute", "http://127.0.0.1:50104/fixture-target")]:
+            assert not denied({**ui, "tool_name": tool, "tool_input": {"command": command}}), command
+        checks += 26
+        assert set_session(hooks, "qa/session", True, "execute-only")["profile"] == "execute-only"
+        for tool in ("mcp__mino__case_source_read", "mcp__mino__agent_workflow_init",
+                     "mcp__mino__agent_workflow_bootstrap", "mcp__mino__agent_workflow_draft",
+                     "mcp__mino__agent_workflow_plan"):
+            assert denied({**ui, "tool_name": tool}), tool
+        assert denied({**ui, "tool_name": "mcp__mino__agent_workflow_start", "tool_input": {"stage": "analysis"}})
+        assert denied({**ui, "tool_name": "mcp__mino__agent_workflow_start", "tool_input": {"stage": "authoring"}})
+        for tool, tool_input in [
+            ("mcp__mino__agent_workflow_get", {"workflow_id": "wf"}),
+            ("mcp__mino__agent_workflow_start", {"stage": "verification"}),
+            ("mcp__mino__case_run", {"app_id": "app"}),
+            ("mcp__mino__agent_task_get", {"task_id": "tsk"}),
+            ("mcp__mino__case_source_list", {"project_id": "p"}),
+        ]:
+            assert not denied({**ui, "tool_name": tool, "tool_input": tool_input}), tool
+        assert not denied({**ui, "session_id": "qa/ordinary", "tool_name": "mcp__mino__case_source_read"})
+        assert set_session(hooks, "qa/ordinary", True)["profile"] == "testing"
+        assert not denied({**ui, "session_id": "qa/ordinary", "tool_name": "mcp__mino__case_source_read"})
+        assert not denied({**ui, "session_id": "qa/ordinary", "tool_name": "mcp__mino__agent_workflow_init"})
+        checks += 10
+        marker = root / "hooks" / "mino-test-sessions" / (hashlib.sha256(b"qa/session").hexdigest() + ".json")
         state = json.loads(marker.read_text())
         marker.write_text(json.dumps({**state, "expires_at": time.time() - 1}))
         assert not denied(ui)

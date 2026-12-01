@@ -3,7 +3,7 @@
 
 管理四个用户级 hook：
 
-- ``PreToolUse``：测试会话中阻断绕过 Scout 的 UI 工具；
+- ``PreToolUse``：测试会话中阻断绕过 Scout 的 UI 工具和本地 Nexus 环境考古；
 - ``PostToolUse``：从每个 Mino MCP 响应记录 workflow 续接信封；
 - ``UserPromptSubmit``：把长任务保持上下文注入后续每条用户消息；
 - ``Stop``：原 workflow 未完成时继续该轮，而不是只回答一句就结束。
@@ -27,10 +27,8 @@ from typing import Any
 
 GUARD_FILENAME = "mino_pre_tool_use.py"
 SHARED_FILENAME = "mino_continuation.py"
-PRE_MATCHER = (
-    r"^mcp__(?:cua_repl|node_repl)__.*$"
-    r"|^mcp__codex_app__capture_screen_context$"
-)
+PRE_MATCHER = "*"
+
 HOOK_SPECS: dict[str, dict[str, Any]] = {
     "PreToolUse": {
         "script": GUARD_FILENAME,
@@ -291,20 +289,34 @@ def _remove(hooks_path: Path) -> dict[str, Any]:
     }
 
 
-def set_session(hooks_path: Path, session_id: str, active: bool) -> dict[str, Any]:
+SESSION_PROFILES = {"": "testing", "execute-only": "execute-only"}
+
+
+def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = "") -> dict[str, Any]:
     if not session_id.strip() or len(session_id) > 512:
         raise ValueError("需要客户端提供的非空 session_id（最长512字符）")
+    if profile not in SESSION_PROFILES:
+        raise ValueError(f"未知会话 profile: {profile}（可选：{', '.join(sorted(k for k in SESSION_PROFILES if k))}）")
     script = default_script_path(hooks_path)
     if active and inspect_guard(hooks_path)["state"] != "current":
         raise ValueError("先安装/刷新会话级 guard，再启用测试会话")
     path = script.parent / "mino-test-sessions" / (hashlib.sha256(session_id.encode()).hexdigest() + ".json")
     if active:
-        _atomic_write(path, json.dumps({"session_id": session_id, "expires_at": time.time() + 86400}) + "\n", 0o600)
+        payload = {"session_id": session_id, "expires_at": time.time() + 86400}
+        if profile:
+            payload["profile"] = profile
+        _atomic_write(path, json.dumps(payload) + "\n", 0o600)
         changed = True
     else:
         changed = path.exists()
         path.unlink(missing_ok=True)
-    return {"state": "testing" if active else "inactive", "session_id": session_id, "scope": "session", "changed": changed}
+    return {
+        "state": "testing" if active else "inactive",
+        "session_id": session_id,
+        "scope": "session",
+        "profile": SESSION_PROFILES[profile] if active else "",
+        "changed": changed,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -316,11 +328,13 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--activate-session", metavar="SESSION_ID", help="仅开启指定测试会话，最长24小时")
     action.add_argument("--deactivate-session", metavar="SESSION_ID", help="结束或切换任务时关闭指定会话保护")
     parser.add_argument("--path", default="", help="hooks.json 路径，默认 $CODEX_HOME/hooks.json")
+    parser.add_argument("--profile", default="", choices=["", "execute-only"],
+                        help="会话 profile：execute-only 阻断重读来源/重初始化/重进分析")
     args = parser.parse_args(argv)
     target = Path(args.path).expanduser() if args.path else default_hooks_path()
     try:
         if args.activate_session:
-            result = set_session(target, args.activate_session, True)
+            result = set_session(target, args.activate_session, True, args.profile)
         elif args.deactivate_session:
             result = set_session(target, args.deactivate_session, False)
         elif args.apply:

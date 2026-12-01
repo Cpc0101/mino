@@ -73,7 +73,7 @@ finish 自动保存阶段报告；所有终止路径（成功、失败、阻塞�
 
 运行中缺配置、环境、数据或业务决策时用 agent_task_question，不等最后报告。get 读取回答后 acknowledge，再核验并继续 event。UI保存答案不表示外部Agent已读取，更不能擅自唤醒外部客户端。工作流、调试会话和正式任务通过 link 关联；自动关联仍校验归属与项目。
 
-超过60秒无心跳的执行状态显示unknown并保留最后reported_status；不证明Scout停止。完成、失败、取消均显式event收口，活跃工具必须先核对。不要报告私密思维链、凭据或完整载荷，只报告可核实的动作摘要与引用。
+心跳只表示 Agent 仍存活：running 宽限 600 秒、waiting_tool 宽限 90 秒，超过才显示 unknown（liveness=stale）并保留 reported_status；短暂本地推理或长工具调用不算失联，也不证明 Scout 停止。完成、失败、取消均显式event收口，活跃工具必须先核对。不要报告私密思维链、凭据或完整载荷，只报告可核实的动作摘要与引用。
 
 
 ## 可见交付完整性

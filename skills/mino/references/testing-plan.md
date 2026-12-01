@@ -2,6 +2,10 @@
 
 仅明确测试任务使用。新建全量、遍历或多环境测试默认采用本契约。先查询当前 MCP 工具是否有 `agent_workflow_execution` 和 init 的 `testing_plan`；没有则说明未部署此能力，不能声称具备单次全量门禁或自动续接。不安装技能、更新 Scout 或修改持久路由。
 
+## 先判断任务类型
+
+不是每个任务都从理解需求开始。用例已锁定且脚本已实现时直接复用原 `workflow_id` 执行，不再读来源、不再 init、不进入 analysis/case_design/authoring；脚本失败只按 `next_action` 修的 authoring 步骤修脚本再重跑；需求变化先 `action=impact` 登记 affected_units，再只改受影响用例。只有缺少用例或缺少脚本时才进入分析与编写。`activity_plan` 上报真实执行组合与依赖，例如直接复用是 `preparation → verification → report`；Nexus 按依赖拒绝跳步。
+
 ## 范围和版本
 
 先机器读取成功来源回执，`expected_units` 始终保留原文全集。计划通过 `agent_workflow_init.testing_plan` 冻结，字段以 tools/list 为准。旧 workflow 已有正式准入时不能原地切新契约；保留历史，明确创建新工作流用于新一轮验收，不借此清零旧缺口。

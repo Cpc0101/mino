@@ -93,6 +93,16 @@ claude mcp add --transport http mino 'https://nexus.minocc.top/mcp'
 
 授权页卡住：让用户点允许；记录在 `https://workbench.minocc.top/assistant?tab=mcp`。
 
+### 迁移过期入口（已有 MCP 配置时先查）
+
+对外只发布标准 443 入口，地址里不带端口。客户端配置出现 `:8443` 或其他开发端口（例如 `127.0.0.1:50104`）就是过期配置：请求会打到迁移别名，鉴权文档和令牌 `resource` 也会跟着带端口。
+
+1. 查看当前客户端的 MCP 配置（例如 `claude mcp list`，或 Codex 的 `~/.codex/config.toml` 中 `[mcp_servers.mino]`），只读定位 URL；
+2. 把该条改成无端口 `https://nexus.minocc.top/mcp`，其他字段保持不变；
+3. 改完重新加载 MCP，再调 `agent_guide` 验证；必要时在浏览器重新授权一次。
+
+不要为了“排查为什么连不上”去读 `~/.mino` 数据库、起本地 Nexus、`ps`/`lsof` 查端口或手工 `curl` `/mcp`：用户机器上只有 Scout，这些路径要么不存在，要么是别人的测试环境。
+
 通过后告诉用户：「MCP 已通，下一步装 / 验 Scout。」
 
 ---

@@ -9,6 +9,8 @@ description: 通过 Nexus 运行已写好的用例，读取执行 Scout 的记�
 
 # 执行用例并汇报
 
+用户明确“用例已经写完、只执行并回写”时，复用原任务/工作流的锁定来源、用例全集及脚本版本，先核对应用、端、环境，直接准备 → 正式执行 → 回写。不要重读需求、重新 init 或进入需求分析；缺少原工作流/版本绑定时说明具体缺口，不擅自扩展为分析或编写任务。 客户端提供 session_id 时，用 `install_codex_guard.py --activate-session <session_id> --profile execute-only` 把该会话的 PreToolUse guard 切到执行模式，从机制上拒绝重读来源、重新 init 和重进分析/编写；缺 session_id 时只靠行为路由，并如实说明未启用硬拦截。
+
 API、数据矩阵、Agent 页面资产、Allure 与缺陷回写见[测试扩展接口](../mino/references/testing-extensions.md)，仅使用执行节点已具备的能力。
 
 发现遗漏、共享阻塞、异步等待或人工纠正时读[人工纠正后的执行复核](../mino/references/feedback-driven-review.md)。
@@ -31,12 +33,12 @@ API、数据矩阵、Agent 页面资产、Allure 与缺陷回写见[测试扩展
 
 ## 全集范围门禁（开跑前）
 
-用户说“继续测试”“跑所有用例”或“验收这个需求”时，执行范围仍是需求原文的全部用例，不是当前 `tests/` 目录里已经有的脚本。开跑前必须先从飞书 CLI 或其他原文来源机器读取完整用例 ID，并读取或初始化对应 workflow 的 `expected_units` 与 `coverage`；不得用 `case_list`、当前目录文件数或设备能跑通的子集反推需求全集。
+用户说“继续测试”“跑所有用例”或“验收这个需求”时，执行范围仍是需求原文的全部用例，不是当前 `tests/` 目录里已经有的脚本。已有锁定工作流时，开跑前读取原 workflow 的 `expected_units` 与 `coverage` 并复用原文快照，不重读需求或重新初始化；仅新建工作流时从飞书 CLI 或其他原文来源机器读取完整用例 ID 后初始化；不得用 `case_list`、当前目录文件数或设备能跑通的子集反推需求全集。
 
 `case_run` 的 `script_targets[].case_ids=[]` 只表示执行 `tests/<需求ID>/` 下当前已有的全部脚本，不表示原文 `expected_units` 已全部实现。执行前要把这批脚本的 ID 与 `coverage.missing` / `coverage.verification_missing` 对账：
 
 - `missing` 非空时，不能把“现有脚本全部通过”写成“需求全部通过”或“需求现有用例全部通过”；必须写成“当前已实现 X/Y，剩余 ID ...”。
-- 用户要求的是全集时，按 write-test-cases 的全集门禁继续实现缺失脚本，再分批执行；不能停在已存在的几条上。
+- 用户要求全集但脚本不齐时，报告缺失 ID 和覆盖缺口；仅用户要求补齐脚本时转 write-test-cases 补齐后执行。只执行已有脚本时不得擅自扩展为编写任务，也不得报告全集通过。
 - 如果用户明确只要求回归当前已有脚本，应在开跑前说明这是当前脚本子集，不能暗示原文全集已完成。
 - 每条用例执行后读取真实 Scout 结果；只有有 `task_id` 和断言证据的 verification 才能计为 `formal_verified`，接单、动作完成或静态检查通过都不算。
 
