@@ -3,6 +3,8 @@ name: write-test-cases
 description: 将已有人工用例实现为可复用的 MinoScout Python 脚本，关联原文、真实定位和有效断言。用户要求写或修改用例脚本时使用，分析原文见 analyze-test-case。
 ---
 
+任务包含遍历、环境差异或全量验收时，先读[分项计划与单次全量交付](../mino/references/testing-plan.md)。新计划模式的范围、续接和回执展示按该契约；旧服务不冒充已支持。
+
 必须遵守[交付和脚本发布闭环](../mino/references/delivery-and-git.md)。每批编辑后检查、选择性 commit、push 并核对远端完整 SHA；没有正式断言只交付阶段结果，不用未来计划结束。
 
 # 编写用例脚本（Scout）

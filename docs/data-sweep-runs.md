@@ -125,3 +125,7 @@ cd MinoScout && PYTHONPATH=. python3 -m pytest -q tests/test_web_shared_lane.py
 ```
 
 上述是单元级验证，不是 hi3d 真实 23 商品端到端跑批验收。
+
+## 分项计划接入（2026-12-01 源码）
+
+新增testing_plan把遍历与用例正式执行放在同一任务计划下，逐组合冻结输入和目标，按分项最新完整run判定；多个局部run不能拼成单次全量。每目标最多100行、计划最多10000组，超限明确另行分批规划。本机CLI新增environment范围保留原文全集。使用与兼容边界见skills/mino/references/testing-plan.md及MinoNexus/docs/专题/分项测试计划开发交付.md；源码不等于线上已启用。

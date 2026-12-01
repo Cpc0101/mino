@@ -63,3 +63,7 @@ Codex 首次配置还要检查 `$CODEX_HOME/AGENTS.md`（默认 `~/.codex/AGENTS
 新能力需要包含 `/project/{project_id}/quality` 的 Nexus 与新版 Workbench：需求可绑定多份跨端资料；一期、二期基线固定文档、规则、用例与脚本 SHA；历史版本可导出到同一 XLSX 的独立 Sheet。团队知识先候选再审核，Agent 用固定上下文包读取全部适用业务规则及筛选经验。知识数据保存在 Nexus，不写进通用 Skill；完整执行证据仍在 Scout。
 
 2026-11-29 的这组源码变更已做隔离 HTTP 和前端构建验证，尚不表示线上部署、真实设备业务验收或模型效果评测完成。技能源版本保持当前版本，不自动更新已安装技能或 AGENTS.md。
+
+## 分项测试计划
+
+新版 Nexus 可选择 testing_plan：统一用例验证/数据遍历、逐环境适用范围、优先级、持久续接点和每分项同一次正式全量执行。累计通过不替代本轮全量；新模板报告保留各分项run与缺口。使用流程见 `skills/mino/references/testing-plan.md`。外部聊天仍需客户端接续，不声明托管Agent自动唤醒；本仓修改不自动安装到用户技能目录。
