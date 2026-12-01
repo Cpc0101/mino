@@ -30,6 +30,8 @@ source.expected_units 仍是全集，selected/cases 是该环境集合。工具�
 
 消息按 query、supplement、reprioritize、pause、resume、cancel 分类，用 request_id 和 get 返回的 control_revision 幂等登记。查询/补充后继续原工作流，不因回答了最后一句就结束。范围变更不能用 supplement 偷换范围。
 
+每次 `agent_workflow_get` 的 summary 都有 `continuation`。required=true 时本轮不能停，先吸收用户这句话再按 next_action 继续；terminal/paused/blocked 或有未回答 help 才 required=false。state_token 变化代表真实推进；连续两次不变就是卡住，客户端会放行停止并保留状态待人工恢复。续接依赖本机 Codex hook，hook 变更需新会话 + `/hooks` 信任；Nexus 不自动启动 Agent。
+
 pause/cancel 只停止新派单，不声称已运行Scout停止；运行任务仍用原task_id核对并按用户操作取消。恢复原 source_read_id、plan_hash、run和依赖。external_agent_checkpoint 的 automatic_agent_resume=false：外部聊天未继续时显示待恢复，不能伪称后台Agent仍在推理。
 
 确认脚本已实现、固定版本与环境复用准入后，可用 action=managed、enabled=true、reference/note 启用服务端固定清单派单。它不依赖外部聊天持续在线；查询/补充不停止派单。服务端按完整run回执推进依赖并封存完整报告，不代替编写脚本或任意业务推理。修订后必须显式重新绑定新计划；未知ACK只核对同一准入，不能关闭状态或换request_id盲重试。后台派单状态与外部Agent心跳分别报告。
