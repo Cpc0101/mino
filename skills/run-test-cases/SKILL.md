@@ -3,6 +3,8 @@ name: run-test-cases
 description: 通过 Nexus 运行已写好的用例，读取执行 Scout 的记录和证据并汇报。用于跑用例、跟进任务或分析失败，区分接单、执行、断言和证据暂不可用。
 ---
 
+必须遵守[交付和脚本发布闭环](../mino/references/delivery-and-git.md)。每批编辑后检查、选择性 commit、push 并核对远端完整 SHA；没有正式断言只交付阶段结果，不用未来计划结束。
+
 # 执行用例并汇报
 
 API、数据矩阵、Agent 页面资产、Allure 与缺陷回写见[测试扩展接口](../mino/references/testing-extensions.md)，仅使用执行节点已具备的能力。

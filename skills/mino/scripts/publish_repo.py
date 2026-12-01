@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Publish an explicit, reviewed batch; retain all unrelated working-tree changes."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+class PublishError(RuntimeError):
+    pass
+
+
+def run(repo, args, *, timeout=120):
+    try:
+        result = subprocess.run(args, cwd=repo, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PublishError('command_unavailable_or_timed_out') from exc
+    return result
+
+
+def git(repo, *args, check=True):
+    result = run(repo, ['git', '--literal-pathspecs', *args])
+    if check and result.returncode:
+        raise PublishError('git_' + args[0] + '_failed')
+    return result.stdout
+
+
+def paths_from(value):
+    if not isinstance(value, list) or not value or any(not isinstance(p, str) for p in value):
+        raise PublishError('explicit_file_paths_required')
+    paths = sorted(set(value))
+    for path in paths:
+        p = PurePosixPath(path)
+        if p.is_absolute() or '..' in p.parts or '.' in p.parts or not p.parts or path != p.as_posix() or '.git' in p.parts:
+            raise PublishError('unsafe_path')
+        if p.name.startswith('.env') or p.suffix in {'.pem', '.key', '.p12', '.pfx'}:
+            raise PublishError('credential_file_not_publishable')
+    return paths
+
+
+def selected_snapshot(repo, paths, *, allow_missing=()):
+    result = {}
+    tracked = set(git(repo, 'ls-files', '-z').decode().split('\0'))
+    for path in paths:
+        file = repo / path
+        if any(part.is_symlink() for part in [file, *file.parents] if part != repo.parent):
+            raise PublishError('symlink_not_publishable')
+        if file.is_dir() or not file.exists() and path not in tracked and path not in allow_missing:
+            raise PublishError('path_not_a_file_or_tracked_deletion')
+        data = file.read_bytes() if file.exists() else None
+        if data is not None and (re.search(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----', data)
+                or re.search(rb'\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b', data)
+                or re.search(rb'(?i)(?:password|passwd|access_token|api_key|secret_key)\s*[=:]\s*[\"\'][A-Za-z0-9+/=_-]{12,}[\"\']', data)):
+            raise PublishError('credential_literal_detected:' + path)
+        result[path] = hashlib.sha256(data).hexdigest() if data is not None else None
+    return result
+
+
+def publish(repo, paths, expected_head, message, *, remote='origin', recovery_reason=''):
+    repo = Path(repo).resolve()
+    paths = paths_from(paths)
+    receipt = {'ok': False, 'published': False, 'formal_ready': False, 'repo': str(repo), 'paths': paths}
+    if Path(git(repo, 'rev-parse', '--show-toplevel').decode().strip()).resolve() != repo:
+        raise PublishError('repository_root_required')
+    head = git(repo, 'rev-parse', 'HEAD').decode().strip()
+    if head != expected_head:
+        raise PublishError('head_changed_before_publish')
+    branch = git(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD').decode().strip()
+    if not branch or git(repo, 'check-ref-format', '--branch', branch, check=False).strip() != branch.encode():
+        raise PublishError('named_branch_required')
+    if not remote or remote.startswith('-') or remote not in git(repo, 'remote').decode().splitlines():
+        raise PublishError('configured_remote_required')
+    if recovery_reason and not branch.startswith('codex/recovery-'):
+        raise PublishError('recovery_requires_isolated_branch')
+    if not message.strip():
+        raise PublishError('commit_message_required')
+    if git(repo, 'diff', '--cached', '--name-only', '-z'):
+        raise PublishError('preexisting_index_changes_preserved')
+    original = selected_snapshot(repo, paths)
+    with tempfile.TemporaryDirectory(prefix='mino-publish-check-') as directory:
+        candidate = Path(directory)
+        with tarfile.open(fileobj=io.BytesIO(git(repo, 'archive', '--format=tar', head))) as archive:
+            archive.extractall(candidate, filter='data')
+        for path, digest in original.items():
+            target = candidate / path
+            if digest is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((repo / path).read_bytes())
+                if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+                    raise PublishError('selected_files_changed_during_snapshot')
+        check = run(candidate, ['mino-scout', 'check', '--require-cases', '.'], timeout=300)
+    counts = re.search(r'(\d+) error\(s\), (\d+) actionable warning\(s\), (\d+) informational item\(s\)',
+                       (check.stdout + check.stderr).decode('utf-8', errors='replace'))
+    receipt.update(branch=branch, base_commit=head, remote=remote,
+                   static_check={'exit_code': check.returncode, 'passed': check.returncode == 0,
+                                 'errors': int(counts[1]) if counts else None,
+                                 'actionable_warnings': int(counts[2]) if counts else None,
+                                 'informational_items': int(counts[3]) if counts else None},
+                   recovery_reason=recovery_reason or None)
+    if check.returncode and not recovery_reason:
+        return {**receipt, 'reason_code': 'static_check_failed_no_commit_or_push'}
+    if git(repo, 'rev-parse', 'HEAD').decode().strip() != head or git(repo, 'diff', '--cached', '--name-only', '-z'):
+        raise PublishError('repository_changed_during_check')
+    if selected_snapshot(repo, paths, allow_missing={p for p, h in original.items() if h is None}) != original:
+        raise PublishError('selected_files_changed_during_check')
+    git(repo, 'add', '--', *paths)
+    staged = set(git(repo, 'diff', '--cached', '--name-only', '-z').decode().strip('\0').split('\0')) - {''}
+    if staged - set(paths):
+        raise PublishError('unexpected_staged_paths_preserved')
+    if selected_snapshot(repo, paths, allow_missing={p for p, h in original.items() if h is None}) != original:
+        raise PublishError('selected_files_changed_during_stage')
+    if staged:
+        prefix = 'WIP recovery (NOT VERIFIED): ' if recovery_reason else ''
+        git(repo, 'commit', '-m', prefix + message)
+    commit = git(repo, 'rev-parse', 'HEAD').decode().strip()
+    receipt.update(commit=commit, committed=bool(staged), static_ready=check.returncode == 0 and not recovery_reason,
+                   formal_ready=False, file_hashes=original)
+    if staged:
+        changed = set(git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', commit).decode().strip('\0').split('\0')) - {''}
+        if changed != staged:
+            return {**receipt, 'reason_code': 'commit_hook_changed_scope_no_push'}
+    for path, digest in original.items():
+        content = run(repo, ['git', 'show', f'{commit}:{path}'])
+        if digest is None and content.returncode == 0 or digest is not None and (content.returncode or hashlib.sha256(content.stdout).hexdigest() != digest):
+            return {**receipt, 'reason_code': 'commit_content_mismatch_no_push'}
+    try:
+        pushed = run(repo, ['git', 'push', '--set-upstream', remote, f'HEAD:refs/heads/{branch}'])
+        push_state = 'accepted' if pushed.returncode == 0 else 'failed'
+    except PublishError:
+        push_state = 'unknown'
+    receipt['push_state'] = push_state
+    try:
+        result = run(repo, ['git', 'ls-remote', '--exit-code', remote, f'refs/heads/{branch}'])
+        remote_head = result.stdout.split()[0].decode() if result.returncode == 0 and result.stdout.split() else None
+    except PublishError:
+        remote_head = None
+    receipt['remote_commit'] = remote_head
+    if remote_head != commit:
+        reason = 'push_failed_local_commit_retained' if push_state == 'failed' else 'push_outcome_unknown_remote_unconfirmed' if push_state == 'unknown' else 'remote_commit_not_confirmed'
+        return {**receipt, 'reason_code': reason}
+    if git(repo, 'rev-parse', 'HEAD').decode().strip() != commit or selected_snapshot(repo, paths, allow_missing={p for p, h in original.items() if h is None}) != original:
+        return {**receipt, 'published': True, 'reason_code': 'workspace_changed_after_publish'}
+    return {**receipt, 'ok': True, 'published': True, 'reason_code': 'recovery_published_not_verified' if recovery_reason else 'published'}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repo', required=True)
+    parser.add_argument('--paths-json', required=True, help='JSON list of reviewed repository-relative file paths')
+    parser.add_argument('--expected-head', required=True)
+    parser.add_argument('--message', required=True)
+    parser.add_argument('--remote', default='origin')
+    parser.add_argument('--recovery-reason', default='')
+    parser.add_argument('--receipt', required=True, help='Receipt outside the Git checkout')
+    args = parser.parse_args()
+    receipt_path = Path(args.receipt).resolve()
+    repo = Path(args.repo).resolve()
+    if receipt_path == repo or repo in receipt_path.parents:
+        parser.error('--receipt must be outside the Git checkout')
+    try:
+        result = publish(repo, json.loads(Path(args.paths_json).read_text()), args.expected_head,
+                         args.message, remote=args.remote, recovery_reason=args.recovery_reason)
+    except (PublishError, ValueError, OSError) as exc:
+        result = {'ok': False, 'published': False, 'reason_code': str(exc) if isinstance(exc, PublishError) else 'invalid_input_or_io_error'}
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+    os.chmod(receipt_path, 0o600)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0 if result.get('ok') else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

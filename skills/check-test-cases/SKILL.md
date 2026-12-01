@@ -3,6 +3,8 @@ name: check-test-cases
 description: 用 mino-scout check 检查用例的单文件业务归属、Scout API、跨文件引用、原文映射与明显无效断言。用于编写和交付前静态自检，不将校验通过当作真机或业务验证通过。
 ---
 
+必须遵守[交付和脚本发布闭环](../mino/references/delivery-and-git.md)。每批编辑后检查、选择性 commit、push 并核对远端完整 SHA；没有正式断言只交付阶段结果，不用未来计划结束。
+
 # 自检用例脚本
 
 复核页面身份冒充业务断言或全集漏测时读[人工纠正后的执行复核](../mino/references/feedback-driven-review.md)。

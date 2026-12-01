@@ -3,6 +3,8 @@ name: repo-config
 description: 在已绑定的脚本仓里组织目录、写 config.yaml / pages，并用 mino-scout check + MCP repo_apps_sync 完成应用配置。用户说加安卓/iOS/Web、配包名或环境、改脚本仓配置时使用。项目尚未绑定脚本仓时先用 onboarding 门禁 4，不要本技能里新建远程仓。
 ---
 
+必须遵守[交付和脚本发布闭环](../mino/references/delivery-and-git.md)。每批编辑后检查、选择性 commit、push 并核对远端完整 SHA；没有正式断言只交付阶段结果，不用未来计划结束。
+
 # 脚本仓库配置
 
 API、数据矩阵、Agent 页面资产、Allure 与缺陷回写见[测试扩展接口](../mino/references/testing-extensions.md)，仅使用执行节点已具备的能力。

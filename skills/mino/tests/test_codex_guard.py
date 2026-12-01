@@ -59,6 +59,7 @@ class CodexGuardTests(unittest.TestCase):
     def test_guard_script_denies_ui_tools(self) -> None:
         guard._apply(self.hooks)
         script = guard.default_script_path(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True)
 
         for tool_name in (
             "mcp__cua_repl__js",
@@ -66,7 +67,7 @@ class CodexGuardTests(unittest.TestCase):
         ):
             result = subprocess.run(
                 [sys.executable, str(script)],
-                input=json.dumps({"tool_name": tool_name}),
+                input=json.dumps({"session_id": "fixture-qa", "tool_name": tool_name}),
                 capture_output=True,
                 text=True,
                 check=False,
@@ -79,10 +80,12 @@ class CodexGuardTests(unittest.TestCase):
     def test_guard_script_denies_browser_automation_inside_node_repl(self) -> None:
         guard._apply(self.hooks)
         script = guard.default_script_path(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True)
 
         result = subprocess.run(
             [sys.executable, str(script)],
             input=json.dumps({
+                "session_id": "fixture-qa",
                 "tool_name": "mcp__node_repl__js",
                 "tool_input": {"code": "const { chromium } = await import('playwright');"},
             }),
@@ -98,9 +101,11 @@ class CodexGuardTests(unittest.TestCase):
 
     def test_guard_script_allows_ordinary_node_repl(self) -> None:
         guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True)
         result = subprocess.run(
             [sys.executable, str(guard.default_script_path(self.hooks))],
             input=json.dumps({
+                "session_id": "fixture-qa",
                 "tool_name": "mcp__node_repl__js",
                 "tool_input": {"code": "const total = [1, 2, 3].reduce((a, b) => a + b, 0);"},
             }),
