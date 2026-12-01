@@ -22,7 +22,7 @@ Agent 根据用户当前目标判断，不因提到 Mino、调用一次 MCP、�
 
 ## 任务看板启动门禁
 
-测试多步任务先按用户意图声明真实 `activity_plan`：仅执行已有脚本是 `preparation → verification → report`，不能默认 analysis；然后 `agent_task_start(task_id,title,project_id,scope,environment,activity_plan)`。**下一条可见对话**完整发送返回的 `startup_message`，其中的 `board_url` 用可点击链接呈现，不等到测试结束再发。随后 `agent_task_event(task_id,event_id,startup_delivered=true,summary="已发送原 board_url；当前业务动作",phase="<本次真实阶段>",next_action="下一项具体工作")` 声明已发送。该声明不证明用户已读。未声明、缺少业务 task_id、绑定独立调用或已结束任务，测试入口拒绝执行；不能反复重试或换工具绕过。
+测试多步任务先按用户意图声明真实 `activity_plan`：仅执行已有脚本是 `preparation → verification → report`，不能默认 analysis，并同时传 `intent="execute_only"`；然后 `agent_task_start(task_id,title,project_id,scope,environment,activity_plan,intent)`。**下一条可见对话**完整发送返回的 `startup_message`，其中的 `board_url` 用可点击链接呈现，不等到测试结束再发。随后 `agent_task_event(task_id,event_id,startup_delivered=true,summary="已发送原 board_url；当前业务动作",phase="<本次真实阶段>",next_action="下一项具体工作")` 声明已发送。该声明不证明用户已读。未声明、缺少业务 task_id、绑定独立调用或已结束任务，测试入口拒绝执行；不能反复重试或换工具绕过。
 
 全程复用同一个 `agent_task_id`；压缩或续接先 `agent_task_get` 恢复阶段、问题、答案、范围及链接，不新建替代任务。每批本地分析/编写显式上报 `phase`、业务 `summary`、`next_action`；必要时补充 `scope` 与 `environment`。阶段为 analysis / case_design / authoring / preparation / verification / report。真实问题立即 question；读取用户答案后 acknowledge 并继续核验。
 
@@ -118,7 +118,7 @@ python3 "<mino-skill-dir>/scripts/install_routing_policy.py" --check
 | 只有人工用例原文 | `case_source_read → agent_workflow_init → authoring → verification` | 未锁定原文就写脚本 |
 | 无逐条用例，需要遍历/探索 | `exploration` | 把遍历结果冒充锁定用例的正式通过 |
 
-阶段组合由实际执行决定，不是固定六步。直接复用已有脚本的执行任务只有 `preparation → verification → report`；用 `agent_task_start(activity_plan=[...])` 上报真实顺序，Nexus 会按依赖校验；未声明时看板从关联工作流的 `next_actions` 推导组合。服务端会拒绝在已锁定且脚本齐备的工作流上重新进入分析/编写阶段。
+阶段组合由实际执行决定，不是固定六步。直接复用已有脚本的执行任务只有 `preparation → verification → report`，并传 `intent="execute_only"`；用 `agent_task_start(activity_plan=[...])` 上报真实顺序，Nexus 会按依赖校验；未声明时看板从关联工作流的 `next_actions` 推导组合。服务端会拒绝在已锁定且脚本齐备的工作流上重新进入分析/编写阶段。
 
 ## 常用后续技能
 
@@ -161,6 +161,6 @@ PreToolUse guard 在显式测试会话中额外拒绝本地 Nexus 数据库/发�
 
 安装 guard 不等于开启测试模式。仅当已判断为测试任务、客户端提供真实 session_id 时，Agent 使用 `install_codex_guard.py --activate-session <session_id>` 开启该会话保护；用户明确“用例已写完、只执行/续接”且原工作流与脚本已锁定时改用 `--activate-session <session_id> --profile execute-only`：该会话拒绝 `case_source_read`/`case_source_save`/`agent_workflow_init`/`bootstrap`/`draft`/`plan` 以及 `agent_workflow_start(stage=analysis|authoring|case_design)`，只从 `agent_workflow_get` 恢复原绑定后进入准备、执行、报告；缺绑定就报告具体缺口，不重建来源或范围。普通分析/编写会话不要加该 profile。用户切换到非测试工作或测试结束时 `--deactivate-session <session_id>`。不要编造 session_id。无 session_id 时依赖上面的行为路由，不声称工具已阻断。会话标记最长有效 24 小时；新会话默认未启用。
 
-登记 Agent 任务时，在 `agent_task_start.activity_plan` 按实际顺序只列本次要做的活动。例如只设计用例传 `["analysis","case_design"]`；复用已有资产直接运行传 `["preparation","verification","report"]`（按实际范围取舍）。不要为了填满看板加入不执行的步骤。未登记计划的存量任务可在 `agent_task_event` 首次补登；计划顺序不是完成或测试通过的证据。
+登记 Agent 任务时，在 `agent_task_start.activity_plan` 按实际顺序只列本次要做的活动。例如只设计用例传 `["analysis","case_design"]`；复用已有资产直接运行传 `activity_plan=["preparation","verification","report"], intent="execute_only"`（按实际范围取舍）。`execute_only` 任务若声明 analysis/case_design/authoring，服务端直接拒绝建单，避免看板再次出现理解需求步骤。不要为了填满看板加入不执行的步骤。未登记计划的存量任务可在 `agent_task_event` 首次补登；计划顺序不是完成或测试通过的证据。
 
 任务含可并行活动时，建单另传 `activity_dependencies`。例如 `{"verification":["authoring","preparation"]}` 表示编写脚本与环境准备可并行，正式验证等待两者完成。用 `agent_task_event` 同传 `phase` 和 `activity_status` 上报活动状态；活动完成声明不替代 Scout 回执或正式结论。

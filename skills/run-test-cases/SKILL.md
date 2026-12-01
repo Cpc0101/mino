@@ -11,6 +11,31 @@ description: 通过 Nexus 运行已写好的用例，读取执行 Scout 的记�
 
 用户明确“用例已经写完、只执行并回写”时，复用原任务/工作流的锁定来源、用例全集及脚本版本，先核对应用、端、环境，直接准备 → 正式执行 → 回写。不要重读需求、重新 init 或进入需求分析；缺少原工作流/版本绑定时说明具体缺口，不擅自扩展为分析或编写任务。 客户端提供 session_id 时，用 `install_codex_guard.py --activate-session <session_id> --profile execute-only` 把该会话的 PreToolUse guard 切到执行模式，从机制上拒绝重读来源、重新 init 和重进分析/编写；缺 session_id 时只靠行为路由，并如实说明未启用硬拦截。
 
+## 执行准备 ≠ 理解需求
+
+execute-only（用例已锁定、只需执行并回写）时，下列动作都属于**执行准备**，不得把它们登记成 `analysis` / 理解需求，也不得据此新建或重开 workflow：
+
+- 读取已锁定工作流的 `expected_units`、`coverage`、原文快照和用例 ID 清单；
+- 读取飞书原文只为拿到用例编号/范围与脚本映射，不重新解读需求或产出新用例；
+- 核对 `script_targets`、脚本 revision、应用/端/环境、执行输入与账号/数据前置。
+
+准备阶段对外上报的 `phase` 必须在已声明的活动集合内（如 `preparation` / `verification`）。**禁止**在 execute-only 中创建或重开 workflow、执行 `agent_workflow_init`、产生 `analysis` / `case_design` / `authoring` 活动，或上报 `phase=analysis`/「理解需求」。缺原工作流、锁定来源或脚本版本绑定时，报告具体缺口（缺哪个 ID/字段），不要用“重新理解需求”兜底，也不要静默扩成分析或编写任务。
+
+建单示例（顺序与依赖按本次实际范围）：
+
+```text
+agent_task_start(
+  task_id="hi3d-cn-web-teamspace-regress-20261201",
+  title="Hi3D 国内 Web 用例逐条执行",
+  project_id="<project>", scope="按锁定用例逐条执行并回写",
+  environment="test", intent="execute_only",
+  activity_plan=["preparation", "verification", "report"])
+```
+
+`intent="execute_only"` 是服务端硬门禁：`activity_plan` 含 `analysis`/`case_design`/`authoring` 会被拒绝，后续 `agent_task_event` 也不能上报这些 phase。存量任务首次以该 intent 重登记时，看板会把旧计划里的设计阶段过滤掉，只展示真实执行组合。
+
+需求确实变了（原文、用例或预期发生实际变化）才允许进入分析/增量编写；判据是来源快照哈希或 `expected_units` 变化，不是用户的措辞。需求未变时必须复用既有来源、用例全集和脚本版本直接执行。
+
 API、数据矩阵、Agent 页面资产、Allure 与缺陷回写见[测试扩展接口](../mino/references/testing-extensions.md)，仅使用执行节点已具备的能力。
 
 发现遗漏、共享阻塞、异步等待或人工纠正时读[人工纠正后的执行复核](../mino/references/feedback-driven-review.md)。
@@ -30,6 +55,21 @@ API、数据矩阵、Agent 页面资产、Allure 与缺陷回写见[测试扩展
 ## 资源闭环
 
 缺少测试资源、保存生成文件或恢复依赖用例时，必须遵循 [测试资产与主动准备](../mino/references/test-assets.md)。准备成功不替代正式验证；不要把“当前账号没有”直接收敛成任务结束。
+
+### 准入结果必须结构化，禁止空转
+
+派单前/派单被拒时，把服务端返回的准入字段原样拆开报告，不自行归因，也不反复重试期待状态自己变好：
+
+- 冲突对象：`blocking_code`、`busy_task_id`、被隔离/被占用的 **具体资源键**（lane、`run_id`、sn），不要把它扩大成“整个节点不可用”；
+- 容量：Web lane 的 `total`/`free` 与是否 `web_parallel_full`；设备用 `executable`；
+- 是否可重试：`retryable` 及需要等待的条件（谁释放、哪条 lane 空闲、哪个 run 结束）；
+- 拒绝 vs 排队：明确这次是**准入被拒**还是**已排队**，不要把拒绝写成“正在执行”。
+
+同一 `blocking_code` + 同一资源键没有变化时，**禁止**重复 `case_run`/`admission`/`recheck`/`recovery`；读一次最新状态即可。资源确实不足或仍被隔离时立即以 `blocked` 结束本轮并给出上面的结构化字段与下一步条件，不空转。
+
+**隔离/占用按资源粒度判断**：某个 lane、某个 run 或某台物理设备被隔离/占用，不代表同一 Scout 节点上的其他独立 lane、其他任务或其他设备不可执行。资源够用就必须允许并发执行多个任务；不得因为“一个节点只跑一个任务”而误挡。
+
+run 结果未知（`execution_started=unknown`）时保持写停止，只读核验，不做无变化的循环恢复；恢复请求按稳定 `request_id` 幂等重试，有界退避，超过上限即报 blocked 并保留隔离与证据。
 
 ## 全集范围门禁（开跑前）
 
