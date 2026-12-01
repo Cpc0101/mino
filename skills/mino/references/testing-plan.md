@@ -8,7 +8,7 @@
 
 计划含 `scopes`（每个 app/platform/environment/surface/build 对原文全集逐项判定）与 `parts`（case_suite / data_sweep）。scope 状态：applicable、blocked、not_applicable、excluded、unknown。范围外必须给 reason/reference；缺账号或样本是 blocked，不是 not_applicable；unknown 保留缺口。每个目标 target_matrix.case_ids 等于适用/阻塞清单与 selection 的交集，不能随意漏条。
 
-每个 part 冻结完整 script_commit、dataset_ref、rows 与输入；声明 priority、depends_on、case_wall_budget_sec、可选 max_full_runs 和 preparation_requirements。先满足依赖再按用户优先级，严格先后用 ordering=strict；priority 模式允许独立项继续。不改写原文预期。
+每个目标最多一个case_suite，必须在同一正式run包含该环境完整适用原文ID；不能把套件分成多个part后拼接通过，遍历分项不填补套件缺条。仅遍历计划不声明需求全量通过。每个 part 冻结完整 script_commit、dataset_ref、rows 与输入；声明 priority、depends_on、case_wall_budget_sec、可选 max_full_runs 和 preparation_requirements。先满足依赖再按用户优先级，严格先后用 ordering=strict；priority 模式允许独立项继续。不改写原文预期。
 
 商品遍历先冻结商品列表、筛选条件与时间，图片用内容哈希区别，不用文件名区别。rows 为商品×图片等组合，每组合独立 ID 和输入；不得用一个循环吞掉中途失败。矩阵每个用例最多100行，计划最多10000组；超限明确分批规划并披露总范围，不静默裁掉数据。新增商品进入新的增量计划。
 
