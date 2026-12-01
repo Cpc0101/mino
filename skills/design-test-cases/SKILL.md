@@ -32,7 +32,7 @@ description: 根据多个需求、技术和引用文档，结合经审核的应�
 
 - 业务规则决定预期；技术文档和固定 commit 的代码映射解释实现入口、接口、状态与风险；历史执行是观察，不能反向修改预期。
 - 模型/配置列表作为版本化 dataset，覆盖用户真实可选项及明确禁用项。不要凭训练数据补模型 ID、尺寸、价格或生产规则。
-- 有历史基线时先读 `quality_baseline_get`（用例分页读完），用 `quality_impact` 对比两个固定基线。代码变更传 repository、完整 base/head commit、paths；unmapped_code_changes 是未知，不是无影响。
+- 有历史基线时先读 `quality_baseline_get`（用例分页读完）。部署支持 `after_context_id` 时，先用 `quality_impact` 对比旧基线与未发布的固定设计上下文，再决定修订范围；发布后可用 `after_id` 对比两个基线。代码变更传 repository、完整 base/head commit、paths。只要 analysis_complete=false（如正文影响未核实或代码未映射），建议集就不是可用于缩减执行范围的完整清单。
 - 用例稳定 ID 不因改名称而改变。新增、修改、删除/停用分开列；删除不抹去旧基线。保留未改的核心回归，用版本说明解释为何变更；用户只要新增子集时仍与原文全集分开统计。
 - 将已确认的代码入口与规则/用例关联为 implementation 候选，按 [retain-test-knowledge](../retain-test-knowledge/SKILL.md) 留存。未经审核的映射不作为回归完备性证明。
 
@@ -40,8 +40,14 @@ description: 根据多个需求、技术和引用文档，结合经审核的应�
 
 用户要求写回时，用已支持的外部文档 CLI 写入人工用例并回读同一范围；回读得到的原文 ID 才能用 `agent_workflow_init.expected_units` 锁定。未提供写入目的地或写入能力不可用时交付可导入内容及具体缺口，不用浏览器代填，也不把草稿锁成已发布来源。
 
-脚本实现后，经本机静态检查并固定完整 Git SHA，可用 `quality_baseline_publish` 发布不可变业务基线：expected_requirement_revision、parent_id、targets、script_commit、case_ids/退出清单及 case_rule_links。未解决的冲突、未知完整性和来源移除候选不能强行发布；关联数量不是验证覆盖率。
+提测前设计独立交付：若当前工具 schema 支持 `kind=design`，用 `quality_baseline_publish` 固定分析结论（analysis_summary）、需求修订、适用应用/端/可选渠道、用例与规则关联，不传构建、环境、脚本 SHA。发布后用 `quality_baseline_get` 回读；这是设计交付，test_conclusion=not_requested，不启动正式执行。旧部署不支持时交付设计稿并明确未发布，不伪造执行参数。
+
+脚本实现后，经本机静态检查并固定完整 Git SHA，可另行发布执行基线：expected_requirement_revision、parent_id、targets、script_commit、case_ids/退出清单及 case_rule_links。未解决的冲突、未知完整性和来源移除候选不能强行发布；关联数量不是验证覆盖率。
 
 历史 Sheet 通过 Workbench 多版本 XLSX 导出，或 `quality_baseline_sheet_plan` 得到计划后使用实际可用的外部 Sheet CLI 写入新页并回读；计划返回 external_write_performed=false，不代表外部已经保存。历史页不覆盖。
 
 已有原文转脚本走 [analyze-test-case](../analyze-test-case/SKILL.md) → [write-test-cases](../write-test-cases/SKILL.md)；正式执行走 [run-test-cases](../run-test-cases/SKILL.md)。上下文就绪、基线发布、静态检查都不算测试通过。
+
+独立设计任务发布 `kind=design` 基线后，用 `agent_task_link(kind="design_baseline", reference=基线ID)` 关联交付物，再报告任务完成。看板展示基线 ID，结论仍为 `not_requested`。使用 `case_revision_ids`（用例 ID 到修订 ID 的映射）明确锁定沿用与修订的用例；通过 `expected_design_baseline_id` 确认发布所依据的当前设计基线，首次发布传空字符串。遇到版本冲突应回读并审查差异，不自动改用最新修订。
+
+已有设计基线时，先冻结本轮需求输入，再调用 `quality_design_route(before_id, after_context_id, task_id)`。相同需求修订且资料、规则与已知影响均无差异时返回 `reuse_design`，不要重做设计；否则返回 `revise_design` 并登记差异任务。同一输入重试用原 task_id。未知影响不能当成无需回归，修订后的具体用例变化仍通过发布前后基线对比确认。

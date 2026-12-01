@@ -129,3 +129,7 @@ python3 "<mino-skill-dir>/scripts/install_routing_policy.py" --check
 ## 可选会话级 UI guard
 
 安装 guard 不等于开启测试模式。仅当已判断为测试任务、客户端提供真实 session_id 时，Agent 使用 `install_codex_guard.py --activate-session <session_id>` 开启该会话保护；用户切换到非测试工作或测试结束时 `--deactivate-session <session_id>`。不要编造 session_id。无 session_id 时依赖上面的行为路由，不声称工具已阻断。会话标记最长有效 24 小时；新会话默认未启用。
+
+登记 Agent 任务时，在 `agent_task_start.activity_plan` 按实际顺序只列本次要做的活动。例如只设计用例传 `["analysis","case_design"]`；复用已有资产直接运行传 `["preparation","verification","report"]`（按实际范围取舍）。不要为了填满看板加入不执行的步骤。未登记计划的存量任务可在 `agent_task_event` 首次补登；计划顺序不是完成或测试通过的证据。
+
+任务含可并行活动时，建单另传 `activity_dependencies`。例如 `{"verification":["authoring","preparation"]}` 表示编写脚本与环境准备可并行，正式验证等待两者完成。用 `agent_task_event` 同传 `phase` 和 `activity_status` 上报活动状态；活动完成声明不替代 Scout 回执或正式结论。
