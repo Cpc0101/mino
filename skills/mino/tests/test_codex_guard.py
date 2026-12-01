@@ -59,6 +59,7 @@ class CodexGuardTests(unittest.TestCase):
         return {"content": [{"type": "text", "text": json.dumps({"summary": {"continuation": envelope}})}]}
 
     def post(self, envelope: dict, session: str = "fixture-qa") -> subprocess.CompletedProcess:
+        guard.set_session(self.hooks, session, True)
         return self.run_hook("mino_post_tool_use.py", {
             "session_id": session,
             "tool_name": "mcp__mino__agent_workflow_get",
@@ -90,7 +91,8 @@ class CodexGuardTests(unittest.TestCase):
         self.assertTrue(self.ledger()["blocked"])
         self.assertIn("deny", self.run_hook("mino_pre_tool_use.py", original).stdout)
         prompt = self.run_hook("mino_user_prompt_submit.py", {"session_id": "fixture-qa"})
-        self.assertIn("source_desc", prompt.stdout)
+        self.assertEqual(prompt.stdout, "")
+        self.assertTrue(self.ledger()["awaiting_classification"])
         self.assertNotIn("block", self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa"}).stdout)
 
     def test_execute_only_bounds_discovery_but_not_execution_checkpoints(self) -> None:
@@ -290,17 +292,25 @@ class CodexGuardTests(unittest.TestCase):
 
         context = json.loads(active.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("wf-1", context)
-        self.assertIn("不是取消", context)
+        self.assertIn("CURRENT user request", context)
+        self.assertTrue(self.ledger()["awaiting_classification"])
 
     def test_user_prompt_submit_uses_marker_when_no_ledger(self) -> None:
         guard._apply(self.hooks)
-        guard.set_session(self.hooks, "fixture-qa", True)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only", workflow_id="wf-marker")
+        key = hashlib.sha256(b"fixture-qa").hexdigest()
+        (self.hooks.parent / "hooks" / "mino-test-runs" / f"{key}.json").unlink()
 
         result = self.run_hook("mino_user_prompt_submit.py", {"session_id": "fixture-qa", "prompt": "补充一句"})
 
         context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("Mino 测试任务", context)
-        self.assertIn("不是取消信号", context)
+        self.assertIn("Mino routing review", context)
+        self.assertIn("task switch takes precedence", context)
+        self.assertEqual(self.ledger()["workflow_id"], "wf-marker")
+        self.assertEqual(self.ledger()["session_id"], "fixture-qa")
+        self.assertEqual(guard.set_session(self.hooks, "fixture-qa", True)["profile"], "execute-only")
+        marker_path = self.hooks.parent / "hooks" / "mino-test-sessions" / f"{key}.json"
+        self.assertEqual(json.loads(marker_path.read_text())["workflow_id"], "wf-marker")
 
     def test_stop_blocks_while_workflow_required(self) -> None:
         guard._apply(self.hooks)
@@ -415,6 +425,150 @@ class CodexGuardTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, name)
             self.assertEqual(result.stdout, "", name)
 
+
+    def prompt(self, text: str, session: str = "fixture-qa") -> subprocess.CompletedProcess:
+        return self.run_hook("mino_user_prompt_submit.py", {"session_id": session, "prompt": text})
+
+    def stop(self, session: str = "fixture-qa") -> subprocess.CompletedProcess:
+        return self.run_hook("mino_stop_continue.py", {"session_id": session})
+
+    def passive_post(self, envelope: dict) -> subprocess.CompletedProcess:
+        return self.run_hook("mino_post_tool_use.py", {
+            "session_id": "fixture-qa", "tool_name": "mcp__mino__agent_workflow_get",
+            "tool_response": self.mcp_response(envelope),
+        })
+
+    def test_new_user_requests_release_guard_and_do_not_resume_old_task(self) -> None:
+        guard._apply(self.hooks)
+        for text in (
+            "先不测试了，帮我修复产品代码中的接口错误", "Review the product code",
+            "修复单元测试", "部署 Nexus 到生产", "暂停测试", "取消当前任务",
+            "继续", "Run the existing test cases", "顺便看看接口",
+        ):
+            with self.subTest(text=text):
+                self.post(self.continuation())
+                result = self.prompt(text)
+                self.assertEqual(result.returncode, 0)
+                context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("Classify the CURRENT user request", context)
+                self.assertNotIn("immediately continue", context)
+                self.assertEqual(self.ledger()["workflow_id"], "wf-1")
+                self.assertTrue(self.ledger()["required"], "server progress remains intact")
+                self.assertTrue(self.ledger()["awaiting_classification"])
+                self.assertEqual(self.stop().stdout, "")
+                self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
+                    "session_id": "fixture-qa", "tool_name": "mcp__cua_repl__js"}).stdout, "")
+                self.assertEqual(self.prompt("Now build the product").stdout, "")
+
+    def test_explicit_deactivation_overrides_required_ledger(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation())
+        guard.set_session(self.hooks, "fixture-qa", False)
+        self.assertTrue(self.ledger()["required"])
+        self.assertTrue(self.ledger()["awaiting_classification"])
+        self.assertEqual(self.stop().stdout, "")
+        self.assertEqual(self.prompt("Build the product").stdout, "")
+
+    def test_read_only_diagnostics_never_activate_testing(self) -> None:
+        guard._apply(self.hooks)
+        self.passive_post(self.continuation())
+        self.assertTrue(self.ledger()["awaiting_classification"])
+        self.assertEqual(self.stop().stdout, "")
+        self.assertEqual(self.prompt("Develop the product").stdout, "")
+        self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
+            "session_id": "fixture-qa", "tool_name": "mcp__cua_repl__js"}).stdout, "")
+
+    def test_stale_mcp_response_after_task_switch_does_not_reactivate(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation())
+        self.prompt("Develop the product")
+        self.passive_post(self.continuation(state_token="late-response"))
+        self.assertTrue(self.ledger()["awaiting_classification"])
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_explicit_resume_restores_execute_only_bindings(self) -> None:
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only")
+        self.post(self.continuation())
+        ledger = self.ledger()
+        ledger.update(execution_checkpoint=True, execution_query={"case_order": "source_desc"})
+        key = hashlib.sha256(b"fixture-qa").hexdigest()
+        path = self.hooks.parent / "hooks" / "mino-test-runs" / f"{key}.json"
+        path.write_text(json.dumps(ledger))
+        self.prompt("Continue the existing tests")
+        resumed = guard.set_session(self.hooks, "fixture-qa", True)
+        self.assertEqual(resumed["profile"], "execute-only")
+        self.assertFalse(self.ledger()["awaiting_classification"])
+        self.assertEqual(self.ledger()["execution_query"], {"case_order": "source_desc"})
+        self.assertIn("deny", self.run_hook("mino_pre_tool_use.py", {
+            "session_id": "fixture-qa", "tool_name": "mcp__mino__agent_workflow_init"}).stdout)
+        decision = json.loads(self.stop().stdout)
+        self.assertEqual(decision["decision"], "block")
+        self.assertIn("source_desc", decision["reason"])
+
+    def test_bound_workflow_is_not_replaced_by_unrelated_response(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation())
+        self.passive_post(self.continuation(workflow_id="other-workflow", state_token="other"))
+        self.assertEqual(self.ledger()["workflow_id"], "wf-1")
+        self.assertEqual(self.ledger()["state_token"], "token-1")
+
+    def test_detached_workflow_is_not_replaced_by_passive_diagnostics(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation())
+        self.prompt("Develop the product")
+        self.passive_post(self.continuation(workflow_id="other-workflow", state_token="other"))
+        self.assertEqual(self.ledger()["workflow_id"], "wf-1")
+        self.assertEqual(self.ledger()["state_token"], "token-1")
+        self.assertTrue(self.ledger()["awaiting_classification"])
+        self.assertEqual(self.stop().stdout, "")
+        resumed = guard.set_session(self.hooks, "fixture-qa", True)
+        self.assertEqual(resumed["profile"], "testing")
+        self.assertIn("wf-1", json.loads(self.stop().stdout)["reason"])
+
+    def test_switching_workflow_requires_explicit_profile_and_preserves_old_state(self) -> None:
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only", workflow_id="wf-1")
+        self.passive_post(self.continuation())
+        before = self.ledger()
+        with self.assertRaisesRegex(ValueError, "explicit --profile"):
+            guard.set_session(self.hooks, "fixture-qa", True, workflow_id="wf-2")
+        self.assertEqual(self.ledger(), before)
+        self.assertIn("deny", self.run_hook("mino_pre_tool_use.py", {
+            "session_id": "fixture-qa", "tool_name": "mcp__mino__agent_workflow_init"}).stdout)
+
+    def test_new_test_task_requires_explicit_new_binding(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation())
+        self.prompt("Test a different requirement")
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-2")
+        self.passive_post(self.continuation(workflow_id="wf-1"))
+        self.assertEqual(self.ledger()["workflow_id"], "wf-2")
+        self.assertFalse(self.ledger()["required"])
+        self.passive_post(self.continuation(workflow_id="wf-2", state_token="new"))
+        self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+
+    def test_expired_marker_cannot_block_stop_or_reactivate_from_mcp(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation())
+        key = hashlib.sha256(b"fixture-qa").hexdigest()
+        path = self.hooks.parent / "hooks" / "mino-test-sessions" / f"{key}.json"
+        marker = json.loads(path.read_text())
+        marker["expires_at"] = 0
+        path.write_text(json.dumps(marker))
+        self.assertEqual(self.stop().stdout, "")
+        self.passive_post(self.continuation())
+        self.assertTrue(self.ledger()["awaiting_classification"])
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_session_binding_cli_roundtrip(self) -> None:
+        guard._apply(self.hooks)
+        self.assertEqual(guard.main(["--path", str(self.hooks), "--activate-session", "fixture-qa",
+                                     "--profile", "testing", "--workflow-id", "wf-cli"]), 0)
+        self.assertEqual(self.ledger()["workflow_id"], "wf-cli")
+        self.assertEqual(guard.main(["--path", str(self.hooks), "--deactivate-session", "fixture-qa"]), 0)
+        self.assertTrue(self.ledger()["awaiting_classification"])
+        self.assertEqual(self.stop().stdout, "")
 
     def test_default_path_respects_codex_home(self) -> None:
         codex_home = Path(self.temp.name) / "home"

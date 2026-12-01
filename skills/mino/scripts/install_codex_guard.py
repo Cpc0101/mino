@@ -5,7 +5,7 @@
 
 - ``PreToolUse``：测试会话中阻断绕过 Scout 的 UI 工具和本地 Nexus 环境考古；
 - ``PostToolUse``：从每个 Mino MCP 响应记录 workflow 续接信封；
-- ``UserPromptSubmit``：把长任务保持上下文注入后续每条用户消息；
+- ``UserPromptSubmit``：在新消息前解除旧测试保护并提示重新分类；
 - ``Stop``：原 workflow 未完成时继续该轮，而不是只回答一句就结束。
 
 这些是软性的客户端续接，不是 Codex 管理策略级 sandbox，也不表示 Nexus 能
@@ -289,27 +289,63 @@ def _remove(hooks_path: Path) -> dict[str, Any]:
     }
 
 
-SESSION_PROFILES = {"": "testing", "execute-only": "execute-only"}
+SESSION_PROFILES = {"": "testing", "testing": "testing", "execute-only": "execute-only"}
 
 
-def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = "") -> dict[str, Any]:
+def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = "", workflow_id: str = "") -> dict[str, Any]:
     if not session_id.strip() or len(session_id) > 512:
         raise ValueError("需要客户端提供的非空 session_id（最长512字符）")
+    if not isinstance(workflow_id, str) or len(workflow_id) > 128 or (workflow_id and not workflow_id.strip()):
+        raise ValueError("workflow_id must be a nonblank string of at most 128 characters")
     if profile not in SESSION_PROFILES:
         raise ValueError(f"未知会话 profile: {profile}（可选：{', '.join(sorted(k for k in SESSION_PROFILES if k))}）")
     script = default_script_path(hooks_path)
     if active and inspect_guard(hooks_path)["state"] != "current":
         raise ValueError("先安装/刷新会话级 guard，再启用测试会话")
     path = script.parent / "mino-test-sessions" / (hashlib.sha256(session_id.encode()).hexdigest() + ".json")
+    ledger_path = script.parent / "mino-test-runs" / path.name
+    def session_state(target):
+        try:
+            return _read_json(target)
+        except (ValueError, OSError):
+            return {}
+    ledger = session_state(ledger_path)
+    previous = session_state(path)
+    now = time.time()
+    expires = previous.get("expires_at")
+    was_active = (previous.get("session_id") == session_id
+                  and type(expires) in (int, float) and now < expires <= now + 86400)
     if active:
-        payload = {"session_id": session_id, "expires_at": time.time() + 86400}
-        if profile:
-            payload["profile"] = profile
+        saved_binding = ledger.get("workflow_id") or previous.get("workflow_id") or ""
+        new_binding = bool(workflow_id and saved_binding != workflow_id)
+        if new_binding and not profile:
+            raise ValueError("A new workflow binding requires explicit --profile testing or execute-only")
+        if not profile:
+            profile = (previous.get("profile") or ledger.get("suspended_profile") or "testing")
+            if profile not in SESSION_PROFILES:
+                profile = "testing"
+        binding = workflow_id or ledger.get("workflow_id") or previous.get("workflow_id") or ""
+        if new_binding:
+            ledger = {"session_id": session_id, "workflow_id": workflow_id, "required": False}
+        payload = {"session_id": session_id, "expires_at": time.time() + 86400, "profile": profile}
+        if binding:
+            payload["workflow_id"] = binding
+        if new_binding or not was_active or ledger.get("awaiting_classification"):
+            ledger.update(continuations=0, stagnant_continuations=0, tool_calls=0,
+                          tool_text_chars=0, budget_started_at=time.time())
+            ledger.pop("stop_notice_sent", None)
+            (ledger_path.parent / f"{ledger_path.stem}.discovery.json").unlink(missing_ok=True)
+        ledger["awaiting_classification"] = False
+        ledger["suspended_profile"] = profile
         _atomic_write(path, json.dumps(payload) + "\n", 0o600)
         changed = True
     else:
         changed = path.exists()
         path.unlink(missing_ok=True)
+        ledger["awaiting_classification"] = True
+        ledger["suspended_profile"] = previous.get("profile") or ledger.get("suspended_profile") or "testing"
+    if ledger:
+        _atomic_write(ledger_path, json.dumps(ledger) + "\n", 0o600)
     return {
         "state": "testing" if active else "inactive",
         "session_id": session_id,
@@ -328,15 +364,16 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--activate-session", metavar="SESSION_ID", help="仅开启指定测试会话，最长24小时")
     action.add_argument("--deactivate-session", metavar="SESSION_ID", help="结束或切换任务时关闭指定会话保护")
     parser.add_argument("--path", default="", help="hooks.json 路径，默认 $CODEX_HOME/hooks.json")
-    parser.add_argument("--profile", default="", choices=["", "execute-only"],
+    parser.add_argument("--profile", default="", choices=["", "testing", "execute-only"],
                         help="会话 profile：execute-only 阻断重读来源/重初始化/重进分析")
+    parser.add_argument("--workflow-id", default="", help="Explicit workflow binding; omitted on same-task resume")
     args = parser.parse_args(argv)
     target = Path(args.path).expanduser() if args.path else default_hooks_path()
     try:
-        if args.profile and not args.activate_session:
-            raise ValueError("--profile 只能与 --activate-session 一起使用")
+        if (args.profile or args.workflow_id) and not args.activate_session:
+            raise ValueError("--profile / --workflow-id 只能与 --activate-session 一起使用")
         if args.activate_session:
-            result = set_session(target, args.activate_session, True, args.profile)
+            result = set_session(target, args.activate_session, True, args.profile, args.workflow_id)
         elif args.deactivate_session:
             result = set_session(target, args.deactivate_session, False)
         elif args.apply:

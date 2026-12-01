@@ -1,31 +1,24 @@
-新服务采用 `testing_plan` 时，范围和回执目的地按[分项测试计划](testing-plan.md)：逐条证据在 Workbench，对话仅重要变化和批次摘要；以下逐条长回执规则保留给旧模式。
+# Test quality, gap handling, and visible receipts
 
-# 测试质量、缺口求助与逐条回执
+[中文翻译](execution-discipline-zh.md). For supported testing_plan scope/presentation also read [testing plan](testing-plan.md). A board does not replace required immediate formal receipts. Applies only to explicit business testing; speed/tool research/locator improvements do not lower proof standards.
 
-适用于需求分析、数据准备、脚本调试和正式测试。目标是证明原文预期，而不是走通一个功能。工具研究、定位优化和速度提升都不能放宽结论门槛。
+## Freeze the test contract
 
-## 1. 先固定测试契约
+NEW workflows initialize from successful case_source_list → case_source_read; existing execute-only work recovers its locked receipt instead of rereading/init. Record each P/E, required account/object, evidence, shared dependencies, deployment/channel/API sources and verification state.
 
-从 `case_source_list → case_source_read` 的成功收据初始化工作流。逐条记录原文前置、预期、需要的账号状态/业务对象、取证方式与共享依赖；部署版本、渠道、接口文档与实际行为分别注明来源和确认状态。
+Case expectation/status/“requirement says” notes are not requirement authority. Read actual requirement/design before classifying non-strict whitespace/case/joining differences as accepted; strict wording/format remains failed. Never blanket-normalize different words or use table FAIL labels as defect proof.
 
-用例表的预期格、状态列和「需求为…」备注不是需求正文。空格、大小写和连写（Best Sellers / Bestsellers）记可接受差异并改用例，即使表里写着 FAIL。不要据此汇总 FAIL 数量，也不要让用户选择下一步。
+Separate missing facts from observed nonconformance. Candidate 404/400 proves candidate failure, not feature/protocol removal. Do not replace dual-protocol consistency with single-protocol stability, template update with readable data, or history with newly generated data and claim original source_ref PASS. Actual changed acceptance requires a business decision/source-maintainer revision and supported workflow impact/generation, preserving frozen history. Supplemental probes are authoring diagnostics. Login/page arrival/HTTP 200 is not business-object or synchronization proof.
 
-- 缺信息与实测不符合预期分开。候选 URL 返回 404/400 只证明那些地址不可用，不能证明功能或协议已下线。
-- 不允许把双协议一致性改为单协议稳定性、把模板更新改为读取成功、把历史验证改为新造数据后验证，仍使用原用例的 ID / source_ref 宣称通过。
-- 需要改题时向用户列出具体分歧，获得决定后由原文维护入口修订，重新读取来源；不能修改锁定的旧工作流。补充探针单列 authoring，不占原文预期通过数。
-- 即使字段齐全，原文映射仍要审查判定内容：登录通过、页面打开、HTTP 200 不证明通知已读同步或业务对象正确。
+## Investigate, prepare, ask
 
-## 2. 查证、主动准备与求助
+File gaps follow [test assets](test-assets.md): search → explore → authorized budgeted shared preparation → register → resume. Internal parameters are agent repairs; missing resources do not automatically block the entire task.
 
-文件资源缺口先执行 [测试资产与主动准备](test-assets.md) 的查找 → 探索 → 预算内共享准备 → 入库 → 恢复闭环。内部工具参数不进入用户求助；缺资源不直接成为整项任务最终阻塞。
+Check applicable Nexus environment/account/object memory, original requirement/case/API/preparation sources via Feishu CLI, then current Scout facts. Preserve actual permission/truncation/unavailable errors; no repeated identical denials/screenshots/guessed source. Label fact/hypothesis/conflict/unknown with version/environment/evidence; asset memory is only a lead until verified.
 
-缺口出现时先查适用来源，不要求盲目跑完所有渠道：Nexus 环境/账号/对象记忆 → 飞书 CLI 的需求、用例、接口与准备说明 → 当前 Scout 事实。飞书权限拒绝、范围截断或 CLI 不可用如实保存具体失败，不重复同一拒绝，不用截图或猜测替代正文。
+Feishu: wiki +node-get → docs +fetch --doc-format markdown, or sheets +sheet-list/+cells-get. Authorized chat sources use im +chat-search --query <name> then im +chat-messages-list; bot-not-in-chat/permission/truncation remains concrete error, not copied visible fragments.
 
-记录 `事实 / 推测 / 冲突 / 未知`；事实附来源、版本、环境和证据引用。资产记忆只作线索，使用前观察确认；不把推测保存为确定的业务事实。
-
-飞书来源按阶梯取证：`wiki +node-get` 解析节点 → 文档用 `docs +fetch --doc-format markdown`，表格用 `sheets +sheet-list` → `sheets +cells-get` 读指定范围；群聊用 `im +chat-search --query "<群名>"` 找到 `chat_id` 后再 `im +chat-messages-list`。bot 不在群、CLI 返回权限拒绝或范围截断时，保存原始错误码，不重复同一拒绝，也不用截图或复述聊天内容冒充正文。缺的数据先按这条阶梯查证并学习后再继续测试，不能凭印象补。
-
-没有可用来源、原文存在决定结论的冲突、缺账号/历史样本/权限且不能在现有授权内准备，或调查无进展时，立即提出自包含问题：
+If unavailable source/decisive conflict/account/history/permission cannot be resolved within authorization or investigation stalls, ask immediately:
 
 ```json
 {
@@ -33,84 +26,70 @@
   "blocker": "v1_endpoint_unknown",
   "evidence": ["Scout record: candidate v1 route returned 404; source has no canonical endpoint"],
   "help_request": {
-    "question": "请提供本环境的正式 v1 列表入口，或确认原用例是否需修订。",
-    "missing": "同一账号访问 v1/v2 的可核验入口",
-    "checked_sources": ["接口文档未列 v1；Scout 请求候选地址返回路由不存在"],
+    "question": "Provide the canonical v1 endpoint for this environment, or confirm a source-case revision.",
+    "missing": "Verifiable v1/v2 access for the same account",
+    "checked_sources": ["API document omits v1; observed candidate route returned 404"],
     "affected_units": ["CASE-002"]
   }
 }
 ```
 
-上面是 finish 字段示例，仍需本工作流和 attempt_id。问题立即发到可见对话，不能只存账本。暂停受影响分支，继续独立用例；等用户提供事实后另开 attempt，保留原阻塞与写入历史。
+Use actual workflow/attempt with finish. Send the question visibly, not only to ledger. Pause dependent branches, continue independent cases; new user evidence creates a new attempt preserving old blockers/write history. Shared gaps are grouped once; unexecuted dependents remain not-executed, not fictitious Scout outcomes or PASS.
 
-共享缺口按依赖分组处理：同一缺权限或数据不让每条依赖用例重复登录和探路。尚未执行的依赖条目标明“未执行，依赖缺口”，不伪造 Scout 执行结果，也不把其计作通过。
+## Accounts and historical data
 
-## 3. 账号与新老数据
+Read [session/authentication](../../write-test-cases/references/session-authentication.md). Same chat/page is not same execution/current authenticated identity; distinguish HTTP/business status and exit auth failures promptly.
 
-续接、账号占用、认证和 OTP 的具体门禁见 [会话、认证与验证码闭环](../../write-test-cases/references/session-authentication.md)。先确认执行身份，不以同一聊天或页面可见替代同 session / 当前账号认证；HTTP 与业务状态分别判定，明确认证拒绝立即停止业务等待。
+Use verified-scope Nexus account_id; never invent credentials then register them to appear authoritative. Automatic preparation uses actual configured login policy only; preserve creation/registration receipts, do not silently enable auto.
 
-正式账号来自 Nexus 已验证范围的 `account_id`。禁止临时拼邮箱、手机号、密码后称为真实账号；也禁止先编造身份再写号池使之看似可信。自动补号仅依据已配置的项目登录策略，保留创建来源和注册回执；不知道策略来源时回读配置，不擅自改为 auto。
+New 0→1 cases separately verify registration/start business state and actual object ID/ownership/count/state; registration does not prove empty data. Historical cases need existing objects/version/time/before-state on same account/object; an old account may still lack samples. No new objects as historical proof/reset bypass. Unknown writes reconcile original task/attempt/object and stop/result evidence before recovery; no new account/object/replay.
 
-- 新账号 0→1：注册生命周期与起始业务状态分别确认；绑定本次触发新对象的实际 ID、归属、数量变化和状态。注册完成不等于业务数据为空。
-- 老账号历史验证：确认历史对象、业务/协议版本、时间与变更前状态；保留基线并在相同 account_id / 对象上比较。老账号也可能没有所需历史样本。
-- 新旧兼容：必须具备对应样本，不能拿刚造的数据冒充旧版本历史。没有样本时查准备来源或问用户，不重置老账号来规避前置。
-- 写结果未知：只读核对原 task/attempt 与对象，确认停止和结果后再决定恢复；不能换号、重造对象或重放未知写操作。
+## Observations and bounded investigations
 
-## 4. 观察与有限调查
+Prefer current structured Scout state/results; screenshots only for visual expectations/insufficient structure. After iframe/page/dialog/object replacement, reobserve and discard stale node references; retain stable object IDs/features, not long-lived handles.
 
-优先读 Scout 当前结构化状态、变化与结果；截图只在视觉预期或结构不足时使用。页面/iframe替换、弹窗重绘、切页或对象替换后重新观察，不跨观察沿用失效节点引用；存对象 ID / 区分特征，不存长期 UI 句柄。
+Wait actual conditions with bounded observation; stop waiting once reached. HTTP success/sleep is not a business assertion. Query required objects, not full asset inventory/events without need. Read back results after create/claim/delete/read-state actions.
 
-等待明确状态条件，成功后立即结束等待，不把固定 sleep 或 HTTP成功当业务断言。只查询所需页面/对象，避免全量盘点账号资产或重复读取大量事件。动作完成后核对业务结果，尤其是创建、领取、删除与已读操作。
+Use actual returned stage_time_budget_sec/total_time_budget_sec/time_budget and enforcement mode. Deployments differ; do not hardcode conflicting historical defaults. Investigation duration includes start→finish waits, not between-attempt human wait, and is distinct from task/phase timeout. Advisory overtime requests fresh facts/visible receipts, not automatic device cancellation/failure/skip; hard limits stop only new allowed investigations as returned. Attempts/repetition/unknown-write gates remain. No changed wording/reinitialized workflow/timestamp budget bypass. Unsupported servers use disclosed local elapsed time, not claimed server enforcement.
 
-调用 workflow init 可设置 `stage_time_budget_sec` 与 `total_time_budget_sec`。当前 Nexus 默认每用例每阶段1800秒、总计max(14400,expected_total×600)秒，累计调查区间包括其中等待；finish 到下一次 start 之间的用户等待不计入。预算不是设备任务超时，不能据此取消真实的长流程。
+## Immediate visible receipts and PASS
 
-- 时间预算为 advisory；超过参考时间先回读进展与证据，不自动停止长业务流程。活跃尝试、次数限制、重复无新证据阻塞和未知写门禁仍保留。
-- `overdue_attempts` 要求可见回执与核验，不证明设备停止，不自动判失败或跳过。
-- 相同缺口没有新事实不反复申请账号或整例重跑，不通过改动作文案、重建 workflow 或添加时间戳绕预算。
-- 不支持这些字段的旧服务明确采用 Agent 本轮计时，不宣称服务端已强制；仍遵守求助与无进展回执。
-
-## 5. 可见回执与结论门槛
-
-开跑前发范围、环境、阶段、共享缺口与预算。运行中每获得一个终态立即发一条可见 Agent 进度消息（Codex 的 commentary 或所在客户端对应渠道）。没有终态且持续执行超过约60秒时，必须输出一条心跳，字段直接取自 `task_get.observability.active_cases`，不手写估算：
+Before testing show scope/environment/phase/shared gaps/budget. Send each new terminal outcome immediately through commentary/current client progress. With no terminal state after roughly 60 seconds, use actual task_get.observability.active_cases/heartbeat_due_sec fields:
 
 ```text
-[i/N] CASE | RUNNING | 92s | step: 打开运费模板编辑页 | waiting: 列表接口返回 | evidence: shot#3
+[i/N] CASE | RUNNING | 92s | step: edit shipping template | waiting: list API | evidence: shot#3
 ```
 
-`started_at` 取任务真实开始时间；`elapsed_ms` 换算成秒；`step` 用 `active_cases[].step`；`waiting_on` 非空照搬，空写“无”；`last_evidence` 取最近一条证据引用，没有就写“暂无新证据”。`heartbeat_due_sec` 到期就发，不发“还在跑”“继续等待”这类无字段文案。旧服务没有 `active_cases` 时，按 `task_get.cases[]` 的 status/step 和本轮真实开始时间手算，并在心跳后注明“本地计时，服务端未提供”。
+Use actual started_at/elapsed_ms/step/waiting_on/last_evidence, not invented timings. Empty waiting/evidence is none/no-new-evidence. Older servers use disclosed local timing and returned case status/step.
 
-新版 `task_get.observability.case_receipts` 提供稳定 `receipt_id`、用途、结果、耗时、原因和证据上下文。按 receipt_id 去重后逐条输出；同一任务的更新回执明确标“结果更新”，重跑保留新 attempt。对话压缩/中断后从记录恢复已发 ID，不能凭“查过结果”当作已经通知。旧服务没有该字段时按 task/case/device/attempt/summary_version 去重真实结果。
+Deduplicate case_receipts by stable receipt_id; updates are labeled result updates, new attempts preserve history. After compaction recover sent IDs, not “already queried” assumptions. Legacy deduplication uses task/case/device/attempt/summary_version. Example only:
 
 ```text
-[7/20] CASE-007 | FORMAL | PASS | 32秒
-结论：本次新对象归属、数量变化和目标状态已验证。
-证据：原 task / attempt / source_hash / 断言或 artifact 引用。
+[7/20] CASE-007 | FORMAL | PASS | 32s
+Conclusion: current object ownership, count change, and target state verified.
+Evidence: original task / attempt / source_hash / assertion or artifact.
 
 [8/20] CASE-008 | FORMAL | BLOCKED
-缺口：未取得旧版本历史样本；已查号池记忆和准备说明。
-需要用户提供：适用账号或历史对象。其他独立用例继续。
+Gap: no historical sample; account memory/preparation sources checked.
+Required: suitable account or historical object. Independent cases continue.
 ```
 
-示例不是实际结果。`delivery.acknowledged=false` 表示工具不能确认客户端已展示；不能把返回数据、日志、报告文件或最终汇总当成逐条可见回执。
+delivery.acknowledged=false means the tool cannot confirm display. Data/log/report/final summary is not the per-case visible delivery.
 
-正式 PASS 必须来自原 Scout封存记录，业务预期有有效断言、原文覆盖完整、task/case/session/attempt/revision/source_hash一致。源码检查、authoring、preparation、局部通过与 Agent 自评均不替代正式验证。`UNVERIFIED`保留证据缺口；`BLOCKED`用于必要条件缺失；`SKIPPED`只用于有依据的不适用/明确排除，不用来美化缺资源；FAIL还需区分产品差异与自动化错误。
+Formal PASS needs original sealed Scout evidence/effective business assertions/full source coverage/matching task/case/session/attempt/SHA/source_hash. Static checks/authoring/preparation/partial success/agent self-report do not substitute. UNVERIFIED retains evidence gaps, BLOCKED prerequisites, SKIPPED only supported nonapplicability/user exclusion, FAIL separates product/automation. execution_pending/status_issue prevents whole-batch terminal claims. Terminal is not resource release; phase delivery may include blockers but must list unverified source items.
 
-`execution_pending=true`或`status_issue`非空时不得说整批已结束。终态不等于资源已释放。阶段收敛可以包含阻塞，但报告必须列出未验证原文项；输出结果是如实交付测试质量，不是凑“全部完成”。
+## Alerts, pause, admission
 
-## 6. 告警、暂停与批次准入
+External system alerts are environment observations, not test evidence or proof this task caused them; no invented root cause. Concentrated alerts justify asking whether to continue that requirement without broadening scope. Explicit pause/exclusion stops new execution/preparation/script changes for that scope immediately; deliver existing archived outcomes, not more runs to “complete.” Task switches likewise detach prior test continuation; server cancellation/release requires actual supported user-authorized action.
 
-群里（飞书等）的系统告警是环境观测，不是用例证据：不把告警归因到本次测试，也不在没有来源时解释根因；告警与当前需求的失败分开记录。告警集中期间先向用户确认是否继续该需求，不自行扩大范围。
+Pre-admission checks identify required account/environment/data/entrance/prerequisites. Known blocked dependents need not occupy devices merely to fail identically. Show runnable/blocked IDs/shared needs/evidence-based duration information; do not invent an estimate or repeat shared setup per case.
 
-用户明确说暂停、不要测某个需求时，立即停止该需求的一切新执行、补数据和脚本修改；只交付已归档结论，未完成项按现状如实记录，不再运行它来“补完整”。
+## Complete delivery and reporting gate
 
-批量执行前先做准入：逐条核对账号、环境、数据、入口和前置对象，缺必需条件的用例不占用设备和时间跑成 BLOCKED。开跑前在对话里给出可执行/阻塞清单、共享缺口与预计耗时；阻塞原因已查清的成批记录一次，不为每条用例外重复一遍设备流程。
+Multi-step testing starts agent_task_start; visibly send startup_message/clickable board_url immediately, then event startup_delivered with original URL before business actions. Empty URL is unconfigured, not guessed. All calls keep original agent_task_id; report phase/factual summary/next_action/scope/environment. Sending declaration is not readership.
 
+Prefer full case_receipts[].text: unit progress/purpose/terminal/time/task/case/device/attempt/session/revision/source_hash/environment/source expectation/actual/evidence availability/reason/next step/receipt_id. Unknown writes need original evidence review, not guessed summary attribution. Partial assertion PASS is not full case PASS, missing history is not not-applicable, pending is not RUNNING. Keep channels/devices/rerun history. Shared gaps show affected IDs/checked sources/needed facts/independent next steps.
 
-## 可见交付完整性
-多步任务先登记 agent_task_start，立即将 startup_message 与 board_url 发到可见对话后，以 agent_task_event(startup_delivered=true, summary 含原 board_url) 声明发送再开展业务；同一任务保持原链接。空地址明确提示入口未配置，不能拼猜 URL。回执优先完整输出 case_receipts[].text（模板2）：执行单元进度、用途/终态/耗时、task/case/设备/attempt/session/revision/source_hash、环境、原文预期、实际、证据引用及可用性、原因码、下一步、receipt_id。未知写未上报，回读原文与 Scout 记录再补充，不凭摘要推断根因。不把局部断言通过当整例通过，不把缺样本写成不适用，不把运行状态 pending 写成 RUNNING。按 receipt_id 去重，保留渠道、设备与重跑历史。共享阻塞说明影响 ID、已查来源、所需条件和独立分支计划；运行中心跳用真实字段。结束时交付固定六章报告及报告 ID 和看板链接，列出未验证原文项。服务端保存/校验不等于客户端已展示，不能宣称强制对话输出已经获确认。
+Six-section report: conclusion, baseline, coverage/results, issues/evidence, human decisions/context, remaining work, plus report ID/board URL and unverified IDs. Service storage/validation is not visible display confirmation.
 
-上报业务阶段 phase、具体动作 summary、下一步 next_action、测试范围 scope 和环境 environment。同一任务调用必须带原 agent_task_id；测试入口拒绝缺绑定/缺发送声明，独立工具调用只在诊断中展示。声明不证明用户已读；上下文压缩后读取原任务并续接。
-
-## 报告门禁
-
-未完成只能 agent_workflow_report(final=false)。testing_closed=true 才能 final=true / Agent completed；失败或取消保留阶段报告，不丢弃恢复队列。服务端从冻结原文校验点和正式回执生成结论，closeout 只是审核附注。coverage.obligations.pending、next_actions.pending_obligations 和 dependency_records 非空时继续对应分支，不能用报告或人工「部分验证」结束任务。
+Only coverage.testing_closed permits final=true/Agent completed. Otherwise report final=false, preserving failure/cancellation/recovery queues. Frozen source/receipts determine verdicts; closeout is a review note, not override. Pending obligations/dependencies continue only while still the current authorized testing task; new development requests take precedence.

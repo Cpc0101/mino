@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "repository": "larksuite/cli",
+  "commit": "c5fbf1a52df77d5cb9cac2b1501770b2fb9af7d2",
+  "license": "MIT",
+  "files": [
+    {
+      "file": "doc-fetch.md",
+      "upstream_path": "skills/lark-doc/references/lark-doc-fetch.md",
+      "sha256": "0200e8231902b7c532bcec036ab83fb5b6f928f689ed16c0c906217613c92df6",
+      "bytes": 7947,
+      "url": "https://raw.githubusercontent.com/larksuite/cli/c5fbf1a52df77d5cb9cac2b1501770b2fb9af7d2/skills/lark-doc/references/lark-doc-fetch.md"
+    },
+    {
+      "file": "wiki-node-get.md",
+      "upstream_path": "skills/lark-wiki/references/lark-wiki-node-get.md",
+      "sha256": "74d3c17417c250bbb9fa5dc2b2d609430d49daecfc071afaaf617b5dedb3fb57",
+      "bytes": 4133,
+      "url": "https://raw.githubusercontent.com/larksuite/cli/c5fbf1a52df77d5cb9cac2b1501770b2fb9af7d2/skills/lark-wiki/references/lark-wiki-node-get.md"
+    },
+    {
+      "file": "sheets-workbook.md",
+      "upstream_path": "skills/lark-sheets/references/lark-sheets-workbook.md",
+      "sha256": "f55f08ca40d9c030a0c6172690ffb94e6d5843e9ce66d598ef5374a67492e69b",
+      "bytes": 29279,
+      "url": "https://raw.githubusercontent.com/larksuite/cli/c5fbf1a52df77d5cb9cac2b1501770b2fb9af7d2/skills/lark-sheets/references/lark-sheets-workbook.md"
+    },
+    {
+      "file": "sheets-read-data.md",
+      "upstream_path": "skills/lark-sheets/references/lark-sheets-read-data.md",
+      "sha256": "f7cfc0bd5cde703287e7ad41567473e41e49a915a98f115a8a5cb18999ee6139",
+      "bytes": 37535,
+      "url": "https://raw.githubusercontent.com/larksuite/cli/c5fbf1a52df77d5cb9cac2b1501770b2fb9af7d2/skills/lark-sheets/references/lark-sheets-read-data.md"
+    },
+    {
+      "file": "sheets-write-cells.md",
+      "upstream_path": "skills/lark-sheets/references/lark-sheets-write-cells.md",
+      "sha256": "6576619938339f3c30860e65428b0e99d178630f55f6191e641ccfa0c9d51fe1",
+      "bytes": 63409,
+      "url": "https://raw.githubusercontent.com/larksuite/cli/c5fbf1a52df77d5cb9cac2b1501770b2fb9af7d2/skills/lark-sheets/references/lark-sheets-write-cells.md"
+    },
+    {
+      "file": "LICENSE",
+      "upstream_path": "LICENSE",
+      "sha256": "c969fc7e3af68e6bf40b0d8dd9c3dcc377eb685a2139535b203b39fdcad739ee",
+      "bytes": 1084,
+      "url": "https://raw.githubusercontent.com/larksuite/cli/c5fbf1a52df77d5cb9cac2b1501770b2fb9af7d2/LICENSE"
+    }
+  ]
+}

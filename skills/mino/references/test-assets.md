@@ -1,22 +1,21 @@
-# 测试资产与主动准备
+# Test assets and active preparation
 
-## 先分清资源与工具错误
+[中文翻译](test-assets-zh.md).
 
-- `plugin`、command、session/attempt/workflow/node 标识、参数位置错误是 Agent 自修任务，不发用户问题。读 schema、原任务、项目/应用/渠道/设备映射，使用精确返回值修正。内部默认值不当作用户指定目标。
-- 存在多个符合用户明确要求的真实目标才问；已经回答的问题先回读并 acknowledge，不换 task 重问。
-- 没有某个图片/模型/拆件结果是准备缺口，不是最终阻塞理由。查完当前账号不能直接结束任务。
+## Resource gaps versus internal tool errors
 
-## 三种状态
+Repair plugin/command/session/attempt/workflow/node/parameter positions using actual schema/bindings/mappings; internal defaults are not user targets. Ask only about multiple real matching targets or missing business facts; read/acknowledge existing answers. No current image/model/split output is a preparation gap, not automatically final blockage.
 
-文件有三个位置。生成任务的 output、可复用库、用例本次副本不能互相代替。Nexus 只保存目录、权限、持有节点和准备状态。Git 不含文件正文；超过 500 KiB 的文件会被 Scout 仓库检查拒绝。
+## Three distinct file locations
 
-1. **执行任务时生成。** 准备脚本把文件写在 `case.output_dir`，也就是 `~/.mino/scout/accounts/<profile>/workspaces/execution/<task_id>/attempts/<attempt>/output/`。`publish` 只接受这个目录里的文件，复制进本机库并返回 `{asset_id, version, role: "generated"}`。这次任务继续用自己写出的路径，不把库文件再 fetch 回来。
-2. **使用之前的。** 之后的 Agent 用 `resource_asset_list` 或准备任务的 `reuse` 取得已有引用。只传递引用，不打开旧任务的 output，也不重新生成。派回 `source.node_id` 那台 Scout；换节点是 `asset_not_on_this_scout`。
-3. **用例执行时。** 正式用例从 `case_inputs` 拿到引用。`fetch` 从 `~/.mino/scout/assets/<账号>/library/<sha256>` 校验后，复制到本次用例自己的 `output_dir/.assets/<asset_id>/v<version>/`。用例改的是这份副本。库和当初生成任务的 output 都不变。
+Nexus stores indexes/permissions/owning nodes/preparation state, not asset contents. Git excludes data files; Scout repository checks reject files larger than 500 KiB.
+
+1. Generation task writes case.output_dir under ~/.mino/scout/accounts/<profile>/workspaces/execution/<task_id>/attempts/<attempt>/output. publish accepts files inside it, copies to local library, returns asset_id/version/role=generated. The generator continues using its output, not fetching the library copy back.
+2. Later reuse obtains refs through resource_asset_list or prepare.reuse, not old-task output access/regeneration. Dispatch to source.node_id; another node returns asset_not_on_this_scout.
+3. Formal case receives case_inputs refs; fetch checks ~/.mino/scout/assets/<account>/library/<sha256> and copies to this case's output_dir/.assets/<asset_id>/v<version>. Changes affect only that copy, not library/original output.
 
 ```python
 generated = case.output_dir / "doll-150.3mf"
-# 本次任务把文件写到 generated，再发布
 ref = case.assets.publish(
     generated, asset_id="doll-height-150mm", version=1,
     kind="doll", attributes={"height_mm": 150, "joint_mode": "A"},
@@ -25,23 +24,23 @@ ref = case.assets.publish(
 case.data.bind("doll_input", ref)
 ```
 
-上述是生成任务的写法，不是完整用例；业务操作/断言/source_ref 仍在本用例 run 内。发布的属性来自实际观察或独立测量，不伪造。文件输入不等于账号历史业务对象；业务记录仍通过账号数据记忆登记并检查环境、归属和当前状态。生成文件不自动成为正确性基准。
+This is a generation fragment, not a complete business case; actions/assertions/source_ref remain in run. Attributes need actual observation/independent measurement, not fabrication. File assets are not account historical objects; account-memory records still verify environment/ownership/current state. Generated files are not automatically correctness baselines.
 
 ```python
 ref = case.data.require("doll_input")
 path = case.assets.fetch(ref["asset_id"], version=ref["version"])
 ```
 
-这是用例执行时的取用。按条件选任一合格素材可用 `case.assets.require("doll_input", kind="doll", attributes={"height_mm":150})`；正式复跑通过 case_inputs 注入上次固定版本。账号/应用隔离的待登记队列不会随工作区清理丢失，`case.assets.flush()` 在本应用的新准入任务内重试明确的旧登记，不重做生成。引用不携带路径或传输地址，也不进入报告。
+For any matching material use assets.require(name,kind,attributes). Formal reruns inject fixed previous refs. Account/app-scoped pending registration survives workspace cleanup; assets.flush retries known old registrations in a new admitted task without regenerating. Refs contain no paths/transport URLs and are not report payloads.
 
-## 缺口处理顺序
+## Preparation sequence
 
-1. 开跑前从原文整理所有用例的资源依赖，按环境/类型/属性合并共享需求。
-2. `resource_asset_list(state="ready")` 查询可复用资产；查号池对象记忆、原准备脚本、需求和 Scout 事实，验证适用性。
-3. 尚无资源时，Agent 选择明确准备脚本，调用 `resource_asset_prepare(task_id,demand={app_id,environment,kind,attributes},recipe_ref)`。任务 ID 属于当前账号和项目。
-4. 只有 `claimed=true/action=prepare` 才执行该准备：本机 debug 或固定版本 case_run，生成结果未知先查原生成任务；不因超时换配方、改 demand 或换任务重复花费。
-5. `wait`：保持原准备关联，继续独立用例；`reuse`：传回固定资产引用；`inspect`：查原失败结果，已知失败且有新证据才带 retry/retry_evidence 申请新准备次数。每任务准备预算由项目所有者一次配置；0 是未授权自动准备，不逐素材询问。
-6. 准备脚本验证文件和属性、publish、bind，Agent 核对 data_outputs 后 `resource_asset_prepared(state="ready",asset_ref,evidence)`。准备失败如实登记 failed。
-7. 准备通过不计业务 PASS；以原 account_id、对象与固定资产版本恢复原用例，正式证据仍来自 Scout。
+1. Extract source dependencies before running; merge shared demands by environment/kind/attributes.
+2. resource_asset_list(state=ready), account-object memory, existing recipes/source/Scout facts establish applicability.
+3. If absent, choose explicit recipe and resource_asset_prepare(task_id,demand={app_id,environment,kind,attributes},recipe_ref) within current owner/project.
+4. Only claimed=true/action=prepare executes local debug/fixed case_run. Unknown generation checks original task, not timeout-driven new recipe/demand/task/spend.
+5. wait preserves association/continues independent cases; reuse supplies fixed ref; inspect reads failed result and retries only known failure plus new retry_evidence. Owner-configured budget applies; zero is no automatic preparation authorization, not per-asset redundant consent or budget bypass.
+6. Recipe verifies file/attributes/publishes/binds. Agent checks data_outputs and resource_asset_prepared(state=ready,asset_ref,evidence); real failure is failed.
+7. Preparation is not business PASS. Resume same account/object/fixed asset version with formal Scout evidence.
 
-只有查找、探索和现有授权内准备均无法建立前置、必要权限/历史样本无法补齐或预算耗尽时，才带来源、尝试、影响 ID、独立分支进度求助。历史算法样本不能用当前算法新造，生成成本边界不能通过重建 task 绕过。服务端不替 Agent 选择业务配方、生成数据或判断下一步 UI 动作。
+Ask with provenance/attempts/affected IDs/independent progress only after search/exploration/authorized preparation cannot establish conditions, permissions/history are unavailable, or budget expires. Current algorithms cannot fabricate historical samples. No task recreation to bypass cost limits. Nexus neither chooses recipes nor generates data/next UI actions for the agent.

@@ -18,10 +18,17 @@ def main() -> int:
     session_id = payload.get("session_id")
     if state.session_key(session_id) is None:
         return 0
+    payload = state.effective_tool(payload)
     tool_name = str(payload.get("tool_name") or "")
     if not tool_name.startswith("mcp__mino__"):
         return 0
+    state.record_tool_cost(session_id, payload)
     tool_input = payload.get("tool_input")
+    if tool_name in {"mcp__mino__task_wait", "mcp__mino__task_snapshot"}:
+        view = state.find_task_view(payload.get("tool_response"))
+        if view is not None and isinstance(tool_input, dict) and view["task_id"] == tool_input.get("task_id"):
+            state.record_task_view(session_id, view)
+
     if (tool_name == "mcp__mino__agent_workflow_get" and isinstance(tool_input, dict)
             and tool_input.get("section") in {"execution", "work_package"}
             and state.read_json(state.marker_path(session_id)).get("profile") == "execute-only"):

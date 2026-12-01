@@ -1,8 +1,8 @@
-# 确定性断言、OCR 与模型例外
+# Deterministic assertions, OCR, and model exceptions
 
-下列均是 Scout 的实际公共 API。普通脚本声明 `RUN_PURPOSE="regression"`、`MODEL_POLICY={"mode":"off"}`。探路与验收分别使用 `authoring`、`verification`，不会豁免断言或覆盖。
+[中文翻译](assertions-and-models-zh.md). Verify actual deployed public Scout APIs. Normal cases use RUN_PURPOSE=regression and MODEL_POLICY={mode:off}; authoring and verification remain separate, not coverage/assertion exemptions.
 
-## 确定性检查
+## Deterministic checks
 
 ```python
 with case.nexus.check("显示保存成功提示", source_ref="E1"):
@@ -15,20 +15,20 @@ with case.nexus.check("输入内容已显示", source_ref="E4"):
     app.expect_value("edit.name", "Alice")
 ```
 
-`expect_text(text, control="", present=True, timeout_ms=0, ocr=False, region=None)` 精确比较文字，不作包含匹配或语义改写。`expect_state` 支持 visible/enabled/checked/selected/focused；未暴露状态不能用文字猜。`expect_count` 要求完整结构化观察；截断树不能证明总数或不存在。`expect_value` 只检查可公开读取的值，秘密内容不回读。
+expect_text(text,control="",present=True,timeout_ms=0,ocr=False,region=None) compares exact text, not substring/semantic rewriting. expect_state supports visible/enabled/checked/selected/focused; unavailable state cannot be guessed from words. expect_count requires complete structure; truncated trees prove neither total nor absence. expect_value reads public values, never secret readback.
 
-`wait_for(control="", text="", state="", expected=True, timeout_ms=5000, ocr=False, region=None)` 轮询只读观察，命中或到期才产生一次断言。明确失败不能通过再问模型覆盖。已注册失败会中止后续写入。
+wait_for(control="",text="",state="",expected=True,timeout_ms=5000,ocr=False,region=None) polls read-only and registers one assertion on success/deadline. Model judgment cannot override explicit failure; registered failure stops further writes.
 
-## OCR 与相对定位
+## OCR and relative locators
 
-OCR 在执行 Scout 本机运行：macOS 使用系统 Vision（需 Swift 编译器，首次初始化计入耗时，编译缓存供后续用例复用）；其他宿主使用 Tesseract 及本机语言包。被测平台与宿主 OCR 引擎是不同概念。缺引擎/语言包返回 blocked，不调用模型兜底。
+OCR runs on Scout host: macOS Vision needs Swift, initial compile cost/cache; other hosts use Tesseract/local language packs. Target platform differs from host engine. Missing engine/language is blocked, not model fallback.
 
 ```python
 app.ocr(region=[0.0, 0.0, 1.0, 0.5])
 app.expect_text("保存成功", ocr=True, region=[0.0, 0.0, 1.0, 0.5])
 ```
 
-页面中使用实际平台的 cell（uiautomator/xcuitest/playwright/ax/uia）：
+Use the actual platform cell (uiautomator/xcuitest/playwright/ax/uia):
 
 ```yaml
 locator_spec:
@@ -45,9 +45,9 @@ locator_spec:
         alignment: 0.08
 ```
 
-没有 `relative` 时点击 OCR 文字自身。相对目标也必须有实测文字，relation 是 left/right/above/below；距离与垂直对齐范围按屏幕宽高归一化。重复锚点、多候选、低置信度或定位后画面变化均阻塞。没有文字的图标不能靠 OCR 猜；节点能定位时继续用节点。Web 只采当前视口，iOS 转换为 WDA 点坐标，桌面转换为绑定截图坐标；无需脚本手写平台分支。
+Without relative, target OCR text itself. Relative text must be observed; relation left/right/above/below, normalized screen distances/alignment. Duplicate anchors/multiple candidates/low confidence/changed frame blocks. OCR cannot guess textless icons; use native nodes when possible. Web is current viewport, iOS WDA point conversion, desktop bound screenshot coordinates; Scout handles transforms, not platform branches.
 
-## 模型例外
+## Explicit model exception
 
 ```python
 RUN_PURPOSE = "regression"
@@ -62,15 +62,12 @@ MODEL_POLICY = {
         "max_calls": 1,
     }],
 }
-
-def run(case):
-    # 前置及操作仍按原文写在本文件。
-    with case.nexus.check("显示原文要求的三维场景", source_ref="E1"):
-        app.vlm("检查原文要求的三维场景内容", verdict="pass")
 ```
 
-`kind=llm` 对应 `purpose=text_assertion`，`kind=vlm` 对应 `visual_assertion`。只返回描述的 `app.vlm` 属于 exploration，仅允许 `RUN_PURPOSE=authoring` 并声明对应原文引用。规则绑定当前 prep/do/check 的 source_ref，调用次数包含失败请求；所有 helper 和前后置共用本条用例预算。`expect(prompt=..., allow_model=True)` 可能先调用 LLM 再 VLM，需要分别声明两条规则及总预算。
+After actual app initialization/source setup/actions in this file, E1 may call app.vlm with verdict="pass" for the declared original visual requirement. This declaration is not a complete case by itself.
 
-普通文字存在、位置、状态、数量、等待不批准模型例外。缺证据、超预算、服务不可用保持 blocked，不生成通过结果。模型日志仅记录请求类型、用途、耗时及服务返回的 token 用量；未返回用量显示未报告。
+kind=llm uses text_assertion; vlm uses visual_assertion. Description-only vlm is exploration, allowed only in declared authoring scope. Policy matches current prep/do/check source_ref. Failed calls count; all helpers/hooks share the case budget. expect(prompt,allow_model=True) may use LLM then VLM, requiring both policies and total budget.
 
-旧脚本迁移：保留 `expect(page=...)`；将固定文案 prompt 改为 `expect_text`，将状态/数量/值改为对应 API。确需语义验证时增加显式政策，不能为了零模型把业务验证删成页面身份检查。
+Ordinary text/position/state/count/waiting does not justify models. Missing evidence/overbudget/unavailable service is blocked, never generated PASS. Model logs contain request kind/purpose/time/returned tokens; absent usage stays unreported.
+
+Legacy migration preserves identity expect(page), replaces fixed-text prompts with expect_text and state/count/value APIs, adding explicit semantic policy only when necessary. Zero-model migration must not delete business assertions into page-only checks.

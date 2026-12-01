@@ -1,0 +1,3 @@
+interface:
+  display_name: "Mino Tool Knowledge"
+  short_description: "Use official tool knowledge through versioned Mino adapters"

@@ -3,8 +3,8 @@
 
 Installed next to the event hooks under ``$CODEX_HOME/hooks``. Hooks are soft
 client-side continuation: they keep an already-started Mino test workflow
-alive after a mid-run chat message. They never claim that Nexus runs an agent
-on its own.
+within an explicitly classified testing turn. A new user message detaches
+that turn before reclassification. They never claim Nexus runs an agent itself.
 """
 from __future__ import annotations
 
@@ -19,9 +19,85 @@ from typing import Any
 MARKER_TTL_SECONDS = 86400
 MAX_CONTINUATIONS = 32
 MAX_STAGNANT_CONTINUATIONS = 2
-MAX_ENVELOPE_CHARS = 20000
+MAX_ENVELOPE_CHARS = 262144
+MAX_TOOL_TEXT_CHARS = 250000
+MAX_TOOL_CALLS = 200
+MAX_AUTONOMOUS_SECONDS = 1800
 
 _TERMINAL_DELIVERY = {"delivered", "delivered_with_findings", "delivered_with_gaps"}
+
+
+def effective_tool(payload: dict) -> dict:
+    """Unwrap the static MCP gateway before client-side routing checks."""
+    if payload.get("tool_name") != "mcp__mino__tool_invoke":
+        return payload
+    args = payload.get("tool_input")
+    if not isinstance(args, dict) or not isinstance(args.get("name"), str) or not isinstance(args.get("arguments"), dict):
+        return payload
+    nested = dict(args["arguments"])
+    if args.get("agent_task_id"):
+        nested.setdefault("agent_task_id", args["agent_task_id"])
+    return {**payload, "tool_name": "mcp__mino__" + args["name"].replace(".", "_"), "tool_input": nested}
+
+
+def _text_chars(value: Any) -> int:
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, dict):
+        if value.get("type") == "image":
+            return 0
+        return sum(_text_chars(item) for key, item in value.items() if key not in {"image_base64", "image_url"})
+    if isinstance(value, list):
+        return sum(_text_chars(item) for item in value)
+    return 0
+
+
+def record_tool_cost(session_id: str, payload: dict) -> None:
+    if not marker_active(session_id):
+        return
+    ledger = read_ledger(session_id)
+    if not ledger:
+        marker = read_json(marker_path(session_id))
+        ledger = {"session_id": session_id, "workflow_id": marker.get("workflow_id", "")}
+    ledger["tool_calls"] = int(ledger.get("tool_calls") or 0) + 1
+    ledger["tool_text_chars"] = int(ledger.get("tool_text_chars") or 0) + _text_chars(payload.get("tool_response")) + _text_chars(payload.get("tool_input"))
+    ledger.setdefault("budget_started_at", time.time())
+    write_ledger(session_id, ledger)
+
+
+def find_task_view(value: Any, depth: int = 0) -> dict | None:
+    if depth > 8:
+        return None
+    if isinstance(value, str):
+        parsed = _parse(value)
+        return find_task_view(parsed, depth + 1) if not isinstance(parsed, str) else None
+    if isinstance(value, dict):
+        if isinstance(value.get("task_id"), str) and isinstance(value.get("version"), str) and "execution_pending" in value:
+            return value
+        values = value.values()
+    elif isinstance(value, list):
+        values = value[:64]
+    else:
+        return None
+    for item in values:
+        found = find_task_view(item, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+def record_task_view(session_id: str, view: dict) -> None:
+    if not marker_active(session_id):
+        return
+    ledger = read_ledger(session_id)
+    original = ledger.get("waiting_task_id")
+    if original and original != view["task_id"]:
+        return
+    if ledger.get("waiting_version") != view["version"]:
+        ledger["stagnant_continuations"] = 0
+    ledger.update(waiting_task_id=view["task_id"], waiting_version=view["version"],
+                  waiting_for_task=view["execution_pending"] is True)
+    write_ledger(session_id, ledger)
 
 
 def session_key(value: Any) -> str | None:
@@ -177,6 +253,7 @@ def record_execution_view(session_id: str, query: dict, view: dict) -> None:
     unit = str(action.get("case_id") or "")[:128]
     reason = str(action.get("reason_code") or "")[:128]
     pending = action.get("action") in {"run_formal", "run_full_manifest", "wait_formal"}
+    waiting = action.get("action") == "wait_formal"
     checkpoint = [view["workflow_id"], query.get("case_order", "locked"),
                   action.get("action"), unit, reason, action.get("task_id"), action.get("revision")]
     token = hashlib.sha256(json.dumps(checkpoint, ensure_ascii=False).encode()).hexdigest()
@@ -186,7 +263,10 @@ def record_execution_view(session_id: str, query: dict, view: dict) -> None:
     update_from_response(session_id, {"workflow_id": view["workflow_id"], "state_token": token,
         "required": pending, "blocked": action.get("action") == "blocked", "paused": False, "terminal": False,
         "next_action": f"{action.get('action', '')}: {unit}", "next_units": [unit] if unit else [],
-        "reason": reason, "execution_query": args, "execution_checkpoint": True})
+        "reason": reason, "execution_query": args, "execution_checkpoint": True,
+        "waiting_for_task": waiting, "waiting_task_id": action.get("task_id") if waiting else "",
+        "waiting_version": (read_ledger(session_id).get("waiting_version", "")
+                            if waiting and read_ledger(session_id).get("waiting_task_id") == action.get("task_id") else "")})
 
 
 def normalize_envelope(raw: Any) -> dict | None:
@@ -222,7 +302,13 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
     ledger = read_ledger(session_id)
     token = envelope["state_token"]
     progressed = not ledger or ledger.get("state_token") != token
+    active = marker_active(session_id)
+    marker = read_json(marker_path(session_id))
+    binding = marker.get("workflow_id") or ledger.get("workflow_id")
+    if binding and binding != envelope["workflow_id"]:
+        return ledger
     ledger.update(envelope)
+    ledger["awaiting_classification"] = not active
     ledger["session_id"] = session_id
     ledger["updated_at"] = time.time()
     ledger["continuations"] = int(ledger.get("continuations") or 0)
@@ -239,64 +325,72 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
         marker = read_json(marker_path(session_id))
         if envelope["terminal"] or marker.get("profile") != "execute-only":
             deactivate(session_id)
-    else:
+    elif active and envelope["required"]:
         activate(session_id, envelope["workflow_id"])
+    elif active and marker.get("profile") != "execute-only":
+        deactivate(session_id)
     return ledger
 
 
 def execution_context(ledger: dict) -> str:
     workflow_id = ledger.get("workflow_id", "")
+    if ledger.get("waiting_for_task") and ledger.get("waiting_task_id"):
+        return ("[Mino execute-only wait] Retain workflow_id=" + workflow_id + "; wait on task_wait(task_id="
+                + str(ledger["waiting_task_id"]) + ", after_version=" + str(ledger.get("waiting_version", ""))
+                + "). No change: do not reread workflow, source, catalog, or evidence. On terminal/change, read only needed pages and recover the original next action. A user task switch takes precedence.")
     query = ledger.get("execution_query", {})
     detail = json.dumps({**query, "section": "execution", "workflow_id": workflow_id}, ensure_ascii=False)
     return (
-        "【Mino 仅执行续接】用 agent_workflow_get(" + detail + ") 读取固定的首条与唯一下一动作。"
-        "用户已给表序时沿用 case_order；只有拿到派单绑定才执行。"
-        "不要重新预检、读需求、扫描仓库或回到编写阶段；缺口直接报告。"
+        "[Mino execute-only] This turn is explicitly bound to this test workflow. "
+        "Read agent_workflow_get(" + detail + ") for the fixed first case and next action. "
+        "Preserve case_order and dispatch bindings. Do not repeat preflight, source reading, "
+        "repository discovery, initialization, or authoring. Report missing bindings. "
+        "A new user request takes precedence; do not continue after a task switch."
     )
 
 
 def steer_context(ledger: dict) -> str:
     if read_json(marker_path(ledger.get("session_id", ""))).get("profile") == "execute-only":
         return execution_context(ledger)
-    goal = ledger.get("original_goal") or "（未记录）"
-    action = ledger.get("next_action") or "调用 agent_workflow_get 读取 recovery.next_actions"
-    units = ", ".join(ledger.get("next_units") or []) or "按 workflow 状态继续"
-    reason = f"；阻塞原因：{ledger['reason']}" if ledger.get("reason") else ""
     return (
-        "【Mino 长任务保持】本会话仍有未完成的 Mino 测试任务，workflow_id="
-        f"{ledger.get('workflow_id', '')}。原始目标：{goal}。当前阶段：{ledger.get('current_phase', '') or '进行中'}。"
-        f"下一步：{action}。待处理单元：{units}{reason}。\n"
-        "你刚收到的用户消息是对同一任务的补充或引导，不是取消、不是新任务，也不能只回答这句话就结束。"
-        "先回答/吸收这条消息，然后立即继续原 workflow：调用 agent_workflow_get 读取最新状态和 recovery.next_actions，"
-        "按 next_actions 继续执行（全量分项、遍历任务、修复、验证、报告）。"
-        "禁止新建替代 workflow，禁止把当前消息当作完成信号，禁止在任务未完成且未被用户明确取消时停止。"
-        "只有用户明确 cancel/pause，或 workflow 已完成交付、或真实阻塞已用 agent_workflow_finish 记录时才结束。"
+        "[Mino test continuation] Continue only while the current request remains bound "
+        "to this test task. A new request, pause, cancellation, or task switch takes precedence. "
+        f"workflow_id={ledger.get('workflow_id', '')}; "
+        f"goal={ledger.get('original_goal', '')}; phase={ledger.get('current_phase', '')}; "
+        f"next_action={ledger.get('next_action', '')}; next_units={ledger.get('next_units', [])}. "
+        "Use the recorded next action; refresh a bounded workflow section only when it changed or bindings are missing. "
+        "Do not recreate the workflow or equate a partial pass with complete coverage."
     )[:1800]
 
 
 def stop_reason(ledger: dict) -> str:
-    if read_json(marker_path(ledger.get("session_id", ""))).get("profile") == "execute-only":
-        return execution_context(ledger)
-    goal = ledger.get("original_goal") or "（未记录）"
-    action = ledger.get("next_action") or "调用 agent_workflow_get 读取 recovery.next_actions"
-    units = ", ".join(ledger.get("next_units") or []) or "按 workflow 状态继续"
-    return (
-        "继续执行原 Mino 测试任务，不要结束本轮。\n"
-        f"workflow_id={ledger.get('workflow_id', '')}；原始目标={goal}；当前阶段={ledger.get('current_phase', '') or '进行中'}；"
-        f"下一步={action}；待处理单元={units}。\n"
-        "刚结束的这一轮只是回答了对话中的一句话，原测试任务仍未完成。立即调用 agent_workflow_get 读取最新状态与 "
-        "recovery.next_actions，并按优先级继续执行遍历任务和全量用例；不要把一次脚本通过当作全量通过，"
-        "不要新建替代 workflow，不要向用户重复索要确认。"
-        "只有原 workflow 已交付、用户明确 cancel/pause、或真实阻塞已记录到 workflow 时才允许停止。"
-    )[:1800]
+    return steer_context(ledger) + (
+        " Continue the unfinished work in this explicitly bound turn. "
+        "Stop on delivery, a user task switch/pause/cancellation, a recorded blocker, "
+        "or the continuation budget limit."
+    )
+
+
+def budget_note(ledger: dict) -> str:
+    if int(ledger.get("tool_text_chars") or 0) >= MAX_TOOL_TEXT_CHARS or int(ledger.get("tool_calls") or 0) >= MAX_TOOL_CALLS:
+        return "Mino context budget reached (text characters/tool calls, not billed tokens); preserve the workflow and deliver a non-final checkpoint."
+    started = ledger.get("budget_started_at")
+    if type(started) in {int, float} and time.time() - started >= MAX_AUTONOMOUS_SECONDS:
+        return "Mino autonomous time budget reached; preserve the workflow for explicit resume, not a completed verdict."
+    return ""
 
 
 def stop_allowed(ledger: dict) -> tuple[bool, str]:
     """Return (allow_stop, note)."""
+    if ledger.get("awaiting_classification") or not marker_active(ledger.get("session_id", "")):
+        return True, ""
     if not ledger.get("required"):
         return True, ""
     if ledger.get("terminal") or ledger.get("paused") or ledger.get("blocked"):
         return True, ""
+    note = budget_note(ledger)
+    if note:
+        return True, note
     if int(ledger.get("continuations") or 0) >= MAX_CONTINUATIONS:
         return True, "Mino continuation limit reached; workflow state kept for manual resume."
     if int(ledger.get("stagnant_continuations") or 0) >= MAX_STAGNANT_CONTINUATIONS:

@@ -1,0 +1,20 @@
+中文翻译；[英文主版本](guide-persistent-routing-and-optional-turn-scoped-guard.md)。按需阅读，保留原文/UI/API 字面量。
+
+## 为什么还需要 AGENTS.md
+
+技能触发和 MCP 返回的 instructions 都依赖客户端选择，不能保证压过平台内置的 Computer Use、Browser 或其他 MCP。`AGENTS.md` 是 Codex 的持久行为约束，适合写“测试任务必须经 Mino MCP/Scout”这类每次都要遵守的路由规则。要阻止已知本地 UI 工具调用，可安装本技能的 Codex `PreToolUse` guard；要真正撤销工具暴露并形成不可由用户绕过的边界，仍必须由客户端管理员策略（如 `requirements.toml`）关闭 Computer Use/Browser。不要把三者混为同一等级的强制力。
+
+## 可选会话级 UI guard
+
+PreToolUse guard 在显式测试会话中额外拒绝本地 Nexus 数据库/发布目录、客户端鉴权或会话文件、开发端口探测与手工 MCP 请求；普通开发和正常 MCP 不受影响。这是 hook 路径的拦截，不是管理级 sandbox，也不证明所有客户端工具已被禁用。
+
+安装 guard 不等于开启测试模式。仅当已判断为测试任务、客户端提供真实 session_id 时，Agent 使用 `install_codex_guard.py --activate-session <session_id>` 开启该会话保护；用户明确“用例已写完、只执行/续接”且原工作流与脚本已锁定时改用 `--activate-session <session_id> --profile execute-only`：该会话拒绝 `case_source_read`/`case_source_save`/`agent_workflow_init`/`bootstrap`/`draft`/`plan` 以及 `agent_workflow_start(stage=analysis|authoring|case_design)`，只从 `agent_workflow_get` 恢复原绑定后进入准备、执行、报告；缺绑定就报告具体缺口，不重建来源或范围。普通分析/编写会话不要加该 profile。用户切换到非测试工作或测试结束时 `--deactivate-session <session_id>`。不要编造 session_id。无 session_id 时依赖上面的行为路由，不声称工具已阻断。会话标记最长有效 24 小时；新会话默认未启用。
+
+登记 Agent 任务时，在 `agent_task_start.activity_plan` 按实际顺序只列本次要做的活动。例如只设计用例传 `["analysis","case_design"]`；复用已有资产直接运行传 `activity_plan=["preparation","verification","report"], intent="execute_only"`（按实际范围取舍）。`execute_only` 任务若声明 analysis/case_design/authoring，服务端直接拒绝建单，避免看板再次出现理解需求步骤。不要为了填满看板加入不执行的步骤。未登记计划的存量任务可在 `agent_task_event` 首次补登；计划顺序不是完成或测试通过的证据。
+
+任务含可并行活动时，建单另传 `activity_dependencies`。例如 `{"verification":["authoring","preparation"]}` 表示编写脚本与环境准备可并行，正式验证等待两者完成。用 `agent_task_event` 同传 `phase` 和 `activity_status` 上报活动状态；活动完成声明不替代 Scout 回执或正式结论。
+
+
+每条新消息先解除旧轮保护，保留服务器状态与恢复信息。同任务明确续接时 `--activate-session <session_id>` 恢复原 profile/workflow；新任务必须显式传自身 `--workflow-id` 与 `--profile testing|execute-only`。只读响应不能激活测试或覆盖另一 workflow 绑定。停用、过期或待分类会话不因旧 required=true 阻断 Stop。切换不代表取消服务器执行或释放资源。
+
+PreToolUse/PostToolUse 会解包渐进 tool_invoke，沿用原门禁。每个明确激活测试轮次独立限制 200 次 Mino MCP 调用、250,000 个 Mino MCP 输入/输出文本字符、1,800 秒自动工作时间，以及续接次数/停滞预算；它们不是付费 token 估算。耗尽保存原工作流并交付非最终检查点。显式续接、过期后恢复或明确绑定新任务才重置预算与发现计数，正常进度和重复激活活跃会话不重置。

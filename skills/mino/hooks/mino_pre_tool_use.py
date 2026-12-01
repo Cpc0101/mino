@@ -12,6 +12,8 @@ from pathlib import Path
 import mino_continuation as continuation
 
 EXECUTE_ONLY_BLOCKED = {
+    "mcp__mino__figma_read",
+    "mcp__mino__quality_document_figma",
     "mcp__mino__case_source_read",
     "mcp__mino__case_source_save",
     "mcp__mino__agent_workflow_init",
@@ -96,20 +98,26 @@ def execute_only_violation(payload: dict, state: dict) -> bool:
 
 
 def repeated_discovery(payload: dict, state: dict) -> bool:
-    if state.get("profile") != "execute-only":
-        return False
     name, args = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(args, dict):
         return False
-    if name == "mcp__mino__agent_guide":
-        category = "guide:" + repr(args.get("detail"))
-    elif name == "mcp__mino__cli_query" and args.get("plugin") == "feishu":
-        command, options = args.get("command"), args.get("options") or {}
-        discovery = (isinstance(command, list) and
-                     any(x in ("help", "schema", "inspect", "--help") for x in command))
-        if not discovery and not (isinstance(options, dict) and options.get("help") is True):
+    if name == 'mcp__mino__cli_capabilities':
+        category = 'source-contract:' + json.dumps(args, sort_keys=True, ensure_ascii=False)
+    elif name == 'mcp__mino__figma_read' and args.get('operation', 'index') == 'index':
+        category = 'design-index:' + json.dumps(args, sort_keys=True, ensure_ascii=False)
+    elif name == 'mcp__mino__cli_query' and args.get('plugin') == 'feishu':
+        command, options = args.get('command'), args.get('options') or {}
+        if not (isinstance(command, list) and any(x in ('help', 'schema', 'inspect', '--help') for x in command)
+                or isinstance(options, dict) and options.get('help') is True):
             return False
-        category = "feishu-command-discovery"
+        category = ('feishu-command-discovery' if state.get('profile') == 'execute-only'
+                    else 'source-command:' + json.dumps(args, sort_keys=True, ensure_ascii=False))
+    elif state.get('profile') != 'execute-only':
+        return False
+    elif name == "mcp__mino__agent_guide":
+        category = "guide:" + repr(args.get("detail"))
+    elif name == "mcp__mino__tool_search":
+        category = "tool-schema:" + json.dumps(args, sort_keys=True, ensure_ascii=False)
     elif name in LOCAL_TOOLS:
         command = args.get("cmd", args.get("command", ""))
         if not isinstance(command, str) or not (
@@ -151,16 +159,22 @@ def main() -> int:
         payload = {}
     if not isinstance(payload, dict):
         return 0
+    payload = continuation.effective_tool(payload)
     state = session_state(payload)
     if state is None:
         return 0
     tool_name = str(payload.get("tool_name") or "")
+    budget = continuation.budget_note(continuation.read_ledger(payload.get("session_id")))
+    reporting = tool_name in {"mcp__mino__agent_task_event", "mcp__mino__agent_task_get", "mcp__mino__agent_task_question"}
+    if tool_name == "mcp__mino__agent_workflow_report":
+        reporting = isinstance(payload.get("tool_input"), dict) and payload["tool_input"].get("final") is False
+    blocked_budget = bool(budget) and not reporting
     blocked_ui = tool_name.startswith(BLOCKED_PREFIXES) or tool_name in BLOCKED_EXACT
     blocked_browser = tool_name.startswith(NODE_REPL_PREFIX) and browser_automation(payload)
     blocked_environment = local_nexus_discovery(payload)
     blocked_redesign = execute_only_violation(payload, state)
     blocked_discovery = not (blocked_ui or blocked_browser or blocked_environment or blocked_redesign) and repeated_discovery(payload, state)
-    if blocked_ui or blocked_browser or blocked_environment or blocked_redesign or blocked_discovery:
+    if blocked_ui or blocked_browser or blocked_environment or blocked_redesign or blocked_discovery or blocked_budget:
         reason = (
             "Mino target UI work must use Mino MCP debug_case/debug_case_execute "
             "for local authoring, or case_run for formal execution, routed to Mino Scout. "
@@ -168,9 +182,11 @@ def main() -> int:
             "Do not bypass this guard through shell commands or another automation tool. "
             "Call agent_guide and use Scout; deactivate this session guard when the user switches to a non-testing task."
         )
+        if blocked_budget:
+            reason = budget + " Preserve original task/workflow IDs and deliver agent_workflow_report(final=false); do not mark completed. Explicit human resume resets the turn budget."
         if blocked_discovery:
             reason = (
-                "Mino execute-only discovery budget exhausted. Use the existing execution checkpoint or "
+                "Mino source/tool discovery budget exhausted. Use the existing execution checkpoint or "
                 "report which binding, source range, or UI fact is missing. Do not retry with cosmetic argument "
                 "changes, scan unrelated paths, or restart preflight."
             )

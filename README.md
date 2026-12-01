@@ -8,12 +8,14 @@
 
 | 技能 | 一句话 |
 |---|---|
-| `mino` | **统一入口**：安装 `AGENTS.md` 持久路由、禁止静默改用 Computer Use、启动更新预检 |
+| `mino` | **测试意图入口**：仅明确业务 QA 启动工作流，开发/运维不抢占；路由与更新安装须确认 |
 | `overview` | 分工、MCP vs mino-scout CLI、agent 硬约束 |
 | `onboarding` | 注册、接 MCP、`scout_install_token` 确认后装 Scout、建项目绑仓 |
 | `repo-config` | 已绑定仓写 `config.yaml` / pages；`check` + `repo_apps_sync` |
 | `brief-test` | 把需求提示词收成开工简报：环境、测试端、本次范围、数据矩阵和运营前置 |
 | `design-test-cases` | 多资料、审核记忆与历史基线驱动人工用例设计和增量维护 |
+| `tool-knowledge` | 固定官方 Lark 操作知识，适配当前 Scout CLI 契约与只读 Figma 来源 |
+| `product-context` | 合并需求、设计/原型与审核知识，区分声明、实现和实测，再定向验证 |
 | `retain-test-knowledge` | 将有效决策、纠正、实现映射与数据准备经验提为带来源的知识候选 |
 | `analyze-test-case` | 固定人工用例原文，识别前置/操作/预期与缺口 |
 | `write-test-cases` | 编写 Python、复用流程并关联 source_ref 和有效断言 |
@@ -21,7 +23,23 @@
 | `run-test-cases` | MCP 触发 → Scout 留证 → 读取真实结果并汇报 |
 | `update-skills` | 从 GitHub 安装/更新 Codex、Cursor 技能，并检查 Scout（**禁止软链**） |
 
-先按用户意图判断：普通对话、产品代码开发与发布部署不启用测试工作流；明确测试任务才读 `mino`。新需求从提示词开始时先 `brief-test`，之后按 `overview` → `onboarding` → `repo-config` → `analyze-test-case` → `write-test-cases` → `check-test-cases` → `run-test-cases`。
+先按当前用户意图判断：普通对话、产品代码开发、单元测试与发布部署不启用业务测试工作流；明确测试任务才读 `mino`。仅按实际阶段加载对应技能，不默认从安装到报告全走。已实现用例执行复用原绑定直接进入执行，不重做需求分析。
+
+## 英文入口与中文翻译
+
+- `SKILL.md`、引用文档与路由模板默认英文；对应 `SKILL-zh.md` / `*-zh.md` 为中文参考，不作为第二个技能入口。安装器复制两种语言，技能发现仅认 `SKILL.md`。
+- 回复仍使用用户语言；原文用例、UI 文案、业务标识与 API 字面量不翻译。英文统一维护不等于已经证明模型识别率或准确率提高，效果需要独立评测。
+- 主入口按需引用细节；渐进工具发现与版本等待仅在部署端 schema 支持时使用，旧接口沿实际可用契约执行。
+
+## 当前任务优先与续接边界
+
+已安装并信任的 hooks 在每条新消息到达时解除上一轮测试保护及自动续接，保留原 workflow、执行查询与 profile，先让 Agent 对当前请求重新分类。开发请求不被旧任务的 `required=true` 抢占，歧义不自动续跑。
+
+明确续接同一测试任务时显式激活原会话；新测试任务必须绑定自身 workflow 与 profile。只读/迟到响应不能激活测试或替换另一任务绑定；过期与停用会话不阻断 Stop。切换任务不等于服务器取消、设备停止或租约释放，明确取消仍须核验实际回执。
+
+自动续接受调用、文本字符和耗时预算限制；耗尽交付非最终检查点，不宣称通过或完成。显式恢复才重置预算，正常进度与重复激活活跃会话不重置。测试看板不替代要求的即时正式回执。
+
+以上为技能源代码行为；本次修改不会自动安装技能、修改用户配置、部署 Nexus 或更新 Scout。
 
 Nexus 保存任务索引和设备/账号租约，Scout 独立执行并按 task_id 保留完整本地记录，Workbench 经 Nexus 读取原执行 Scout 的详情。编写目录与执行目录分开；正式源码、输出和证据按 task/attempt 保留。本机调试持续保留现场，刷新代码后分段验证。节点离线时详情暂不可读，接单成功不等于测试通过。
 
@@ -67,3 +85,11 @@ Codex 首次配置还要检查 `$CODEX_HOME/AGENTS.md`（默认 `~/.codex/AGENTS
 ## 分项测试计划
 
 新版 Nexus 可选择 testing_plan：统一用例验证/数据遍历、逐环境适用范围、优先级、持久续接点和每分项同一次正式全量执行。累计通过不替代本轮全量；新模板报告保留各分项run与缺口。使用流程见 `skills/mino/references/testing-plan.md`。外部聊天仍需客户端接续，不声明托管Agent自动唤醒；本仓修改不自动安装到用户技能目录。
+
+## 设计来源与工具知识
+
+新增 `tool-knowledge` / `product-context` 技能源码：官方 Lark 关键操作参考固定提交和 SHA256，不自动安装第三方 Skill；`skills/tool-knowledge/scripts/sync_upstream.py` 只读校验锁文件，`--restore` 只恢复同一提交字节，不升级。Figma 官方 Skills/REST 作为有来源的参考，不把开发编辑流程直接当成测试流程。
+
+配套 Scout/Nexus/Workbench 源码增加：节点私有 Figma PAT 配置、只读设计目录/固定版本节点与原型读取、资料库固定版本导入、上下文设计分区及同范围设计差异。设计数据不充当运行定位或 PASS。CLI 契约来自已安装程序的版本与帮助；表格资源 URL/身份经桥接验证，进程输出截断显式报错。
+
+新版本部署后，在 Workbench「Scout → 设计资料」配置只读 Figma 凭据，再在需求「资料 → 关联资料 → Figma 固定版本」读取目录并选节点；导入修订以设计资料关联后，构建上下文会显示设计节点、原型交互、入口和缺口。用户环境安装、服务升级、真实 Figma/飞书账号验证及模型效果评测不由源码检查替代。
