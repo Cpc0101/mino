@@ -9,7 +9,9 @@ description: 将已确认人工业务用例实现或修复为可复用 Scout Pyt
 
 ## 范围优先
 
-当前请求先分类；旧测试未完成不抢占开发。只执行已锁定脚本走 run-test-cases，不重做编写。原文分析用 analyze-test-case，新需求设计 design-test-cases。沿用锁定 expected_units/快照/workflow，只有新全集编写先机器读取全部 ID。文件数/case_ids=[] 不是原文全集。按需读[来源/正式门禁](references/guide-full-set-and-formal-gates-zh.md)。
+当前请求先分类；旧测试未完成不抢占开发。只执行已锁定脚本走 run-test-cases，不重做编写。未分析且未锁定的原文用 analyze-test-case，新需求设计 design-test-cases。沿用锁定 expected_units/快照/workflow，只有新全集编写先机器读取全部 ID。文件数/case_ids=[] 不是原文全集。按需读[来源/正式门禁](references/guide-full-set-and-formal-gates-zh.md)。
+
+人工用例写完只是编写输入，不等于脚本实现。按明确人工用例完成测试已包含必要补写，除非明确禁止编写或仅跑指定固定脚本/版本，不再问编写授权。缺绑定先有界恢复原 work_package 与授权仓库/已发布映射，不直接断言脚本不存在。已授权编写则按 coverage.next_units 只补证实缺失单元，不重读/init 锁源、不新增需求分析。误判 execute-only 后按[同任务审计 agent_task_reconfigure](../mino/references/guide-reuse-the-correct-task-phases-zh.md)，仅成功同 task full+authoring 响应同步已绑定 task 的活跃本地 profile 为 testing；agent_task_unlink 仅移除证实的误关联。匹配当前源身份，不靠同项目/标题或旧 CSV；新 QA 无匹配源锁才读本次源锁全集。保留原 task/看板/workflow、源/范围/顺序/输入、在途固定版本、回执与全部未知写恢复 ID。本地 profile 切换或 agent_task_event 都不等于控制面模式纠正。
 
 ## 打通一条真实路径，再下一批
 

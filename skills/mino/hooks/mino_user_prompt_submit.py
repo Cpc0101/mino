@@ -28,7 +28,7 @@ def main() -> int:
     if not ledger.get("workflow_id") and marker.get("workflow_id"):
         ledger["workflow_id"] = marker["workflow_id"]
     state.write_ledger(session_id, ledger)
-    if ledger.get("terminal") or ledger.get("paused") or ledger.get("blocked"):
+    if ledger.get("terminal") or ledger.get("paused"):
         return 0
     reference = ledger.get("workflow_id") or marker.get("workflow_id") or ""
     context = (
@@ -40,7 +40,20 @@ def main() -> int:
         "Do not query or dispatch the old test workflow merely because it is unfinished. "
         "For a supplement/resume of the SAME test task, explicitly reactivate the real session_id "
         "using install_codex_guard.py --activate-session, preserve its profile and workflow binding, "
-        "then recover the original workflow. For a NEW test task, bind its own workflow instead. "
+        "then recover the original workflow unless the human explicitly corrects the mode. "
+        "Manual cases completed does not mean scripts implemented; missing bindings do not prove missing scripts. "
+        "Completing tests from clearly supplied manual cases includes implementing missing scripts as preparation "
+        "unless explicitly forbidden or limited to a specified fixed script/revision; do not ask for that authorization again. "
+        "For an authorized same-task mode correction, recover the original task revision and use "
+        "agent_task_reconfigure(task_id,event_id,expected_revision,intent,activity_plan,summary); "
+        "verify the audit result before explicitly activating the corrected local profile. "
+        "Use agent_task_unlink(task_id,kind,reference,event_id) only for a proven wrong association. "
+        "Keep locked source/scope and original in-flight/unknown-write recovery IDs; do not rebuild. "
+        "Match the CURRENT source identity, not only project/title; a historical CSV is not a Feishu source lock. "
+        "Demote/unlink only a verified wrong association and explicitly bind the verified matching workflow, "
+        "preserving old workflows/receipts. A new QA request without a matching lock reads its own source "
+        "and locks the full case-ID set; case existence alone does not forbid source reading. "
+        "For a NEW test task, bind its own workflow instead. "
         "If intent is genuinely ambiguous, ask one short clarification; do not auto-resume. "
         f"Recovery reference only: workflow_id={reference}; "
         f"profile={ledger['suspended_profile']}. Respond in the user's language."

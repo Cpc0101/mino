@@ -4,6 +4,8 @@
 
 Use the user's CURRENT goal, not the product name, available tools, number of steps, or a previous test task.
 
+Match the current source identity before reusing a workflow; same project/title or an old CSV is not proof of a Feishu source match. Only confirmed same-task reuse/resume with matching locked source and implemented fixed revision is execute-only. Manual completion and missing bindings are distinct from implementation. For audited mode correction, wrong-link demotion/unlink and new QA source locking, follow [source/asset routing](guide-reuse-the-correct-task-phases.md); never make case existence a universal source-read ban.
+
 - **Business testing:** design/maintain cases from requirements, analyze manual cases, author/run Scout test scripts, or interact with a target to establish test assertions and evidence. Only these requests activate the test board, source locking, coverage, and receipts below.
 - **Development and other non-testing work:** product code development/review/fixes, unit tests, repository regression checks, builds/releases/deployment, domain/TLS operations, product questions, or ordinary desktop work. Use normal development tools; do not create a business test task or report business-test progress.
 - **Independent control-plane diagnostics:** use Mino MCP for tasks/nodes/original receipts and `mino-scout` CLI for local Scout lifecycle/status. A read-only query does not create or reactivate a testing workflow.

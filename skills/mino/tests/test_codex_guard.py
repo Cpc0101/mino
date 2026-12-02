@@ -91,7 +91,7 @@ class CodexGuardTests(unittest.TestCase):
         self.assertTrue(self.ledger()["blocked"])
         self.assertIn("deny", self.run_hook("mino_pre_tool_use.py", original).stdout)
         prompt = self.run_hook("mino_user_prompt_submit.py", {"session_id": "fixture-qa"})
-        self.assertEqual(prompt.stdout, "")
+        self.assertIn("agent_task_reconfigure", prompt.stdout)
         self.assertTrue(self.ledger()["awaiting_classification"])
         self.assertNotIn("block", self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa"}).stdout)
 

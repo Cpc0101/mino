@@ -13,6 +13,8 @@ description: 仅为明确 Mino 业务 QA 请求路由用例分析、脚本编写
 
 每条用户消息先解除上一轮测试工具保护及自动续接，保留服务器运行与恢复信息，再重新分类。旧任务未完成不能抢占当前开发任务。同一测试任务明确续接才用真实 session_id 显式激活原 profile/workflow；新测试任务用明确 --workflow-id/--profile 绑定自身任务。歧义先短问，不自动续跑。混合任务只对测试活动施加门禁，进入开发活动前显式停用测试保护。切换不是服务器取消、设备停止或资源释放；明确暂停/取消用实际支持的操作并核验。
 
+人工用例完成不等于脚本实现；按明确人工用例完成测试已包含必要补写，除非明确禁止编写或仅跑指定固定脚本/版本，不再问编写授权。缺绑定不证明缺脚本，只恢复原有界 work_package 与授权脚本映射。明确要求复用/执行已实现脚本才用 execute-only；已授权补写则复用锁源/范围走 write-test-cases。人工明确纠正模式必须经审计 agent_task_reconfigure，不新建 task/workflow，也不只改本地 profile；agent_task_unlink 仅清理证实的误关联。按[资产分类与同任务纠正](references/guide-reuse-the-correct-task-phases-zh.md)核验控制面后激活纠正 profile；普通同模式续跑保留原 profile 与全部未知写恢复 ID。
+
 ## 按需读取
 
 1. 新会话首次明确 QA 读[启动预检](references/guide-first-mino-workflow-in-a-new-session-zh.md)，只读检查一次。安装/更新技能、Scout、路由及 hooks 先说明影响并获明确确认；unknown 不是最新。

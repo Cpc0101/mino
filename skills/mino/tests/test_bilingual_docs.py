@@ -25,6 +25,27 @@ def is_bundled_upstream(path: Path) -> bool:
 
 
 class BilingualDocsTests(unittest.TestCase):
+    def test_asset_and_mode_correction_contract_is_linked_from_entries(self):
+        for skill in ('mino', 'run-test-cases', 'write-test-cases'):
+            for suffix in ('', '-zh'):
+                text = (SKILLS / skill / f'SKILL{suffix}.md').read_text()
+                with self.subTest(skill=skill, suffix=suffix):
+                    self.assertIn('agent_task_reconfigure', text)
+                    self.assertIn('guide-reuse-the-correct-task-phases', text)
+        for suffix in ('', '-zh'):
+            text = (SKILLS / 'mino' / 'references' / f'guide-reuse-the-correct-task-phases{suffix}.md').read_text()
+            for literal in ('expected_revision', 'event_id', 'agent_task_unlink', 'relation="reference"',
+                            'scope/reference/dependency', '--task-id', 'source', 'CSV', 'Feishu',
+                            'full', 'authoring', 'expected_units', 'client_request_id'):
+                with self.subTest(suffix=suffix, literal=literal):
+                    self.assertIn(literal, text)
+        english = (SKILLS / 'mino' / 'references' / 'guide-reuse-the-correct-task-phases.md').read_text()
+        chinese = (SKILLS / 'mino' / 'references' / 'guide-reuse-the-correct-task-phases-zh.md').read_text()
+        self.assertNotIn('is missing-script authoring requested?', english)
+        self.assertNotIn('是否要求补写缺失脚本？', chinese)
+        self.assertIn('necessary preparation', english)
+        self.assertIn('不再要求用户说', chinese)
+
     def test_every_document_has_a_language_peer(self):
         for path in SKILLS.rglob("*.md"):
             with self.subTest(path=path.relative_to(SKILLS)):

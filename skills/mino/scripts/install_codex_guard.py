@@ -292,13 +292,15 @@ def _remove(hooks_path: Path) -> dict[str, Any]:
 SESSION_PROFILES = {"": "testing", "testing": "testing", "execute-only": "execute-only"}
 
 
-def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = "", workflow_id: str = "") -> dict[str, Any]:
+def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = "", workflow_id: str = "", task_id: str = "") -> dict[str, Any]:
     if not session_id.strip() or len(session_id) > 512:
         raise ValueError("需要客户端提供的非空 session_id（最长512字符）")
     if not isinstance(workflow_id, str) or len(workflow_id) > 128 or (workflow_id and not workflow_id.strip()):
         raise ValueError("workflow_id must be a nonblank string of at most 128 characters")
     if profile not in SESSION_PROFILES:
         raise ValueError(f"未知会话 profile: {profile}（可选：{', '.join(sorted(k for k in SESSION_PROFILES if k))}）")
+    if not isinstance(task_id, str) or len(task_id) > 128 or (task_id and not task_id.strip()):
+        raise ValueError("task_id must be a nonblank string of at most 128 characters")
     script = default_script_path(hooks_path)
     if active and inspect_guard(hooks_path)["state"] != "current":
         raise ValueError("先安装/刷新会话级 guard，再启用测试会话")
@@ -317,7 +319,11 @@ def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = 
                   and type(expires) in (int, float) and now < expires <= now + 86400)
     if active:
         saved_binding = ledger.get("workflow_id") or previous.get("workflow_id") or ""
+        saved_task = previous.get("agent_task_id") or ledger.get("agent_task_id") or ""
+        if task_id and saved_task and task_id != saved_task and not (workflow_id and workflow_id != saved_binding):
+            raise ValueError("A different task requires an explicit new workflow binding")
         new_binding = bool(workflow_id and saved_binding != workflow_id)
+        saved_profile = previous.get("profile") or ledger.get("suspended_profile") or "testing"
         if new_binding and not profile:
             raise ValueError("A new workflow binding requires explicit --profile testing or execute-only")
         if not profile:
@@ -326,13 +332,30 @@ def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = 
                 profile = "testing"
         binding = workflow_id or ledger.get("workflow_id") or previous.get("workflow_id") or ""
         if new_binding:
-            ledger = {"session_id": session_id, "workflow_id": workflow_id, "required": False}
+            if saved_binding:
+                archive = ledger_path.parent / f"{ledger_path.stem}.workflows" / (hashlib.sha256(saved_binding.encode()).hexdigest() + ".json")
+                _atomic_write(archive, json.dumps(ledger) + "\n", 0o600)
+            target_archive = ledger_path.parent / f"{ledger_path.stem}.workflows" / (hashlib.sha256(workflow_id.encode()).hexdigest() + ".json")
+            archived = session_state(target_archive)
+            if (archived.get("session_id") == session_id and archived.get("workflow_id") == workflow_id
+                    and (not task_id or archived.get("agent_task_id") == task_id)):
+                ledger = archived
+            else:
+                ledger = {"session_id": session_id, "workflow_id": workflow_id, "required": False}
+        if profile != (ledger.get("suspended_profile") or saved_profile):
+            # A mode-specific preview must not suppress the corrected workflow's
+            # continuation. Source, ordering, run IDs and unknown writes survive.
+            ledger["execution_checkpoint"] = False
         payload = {"session_id": session_id, "expires_at": time.time() + 86400, "profile": profile}
+        bound_task = task_id or (saved_task if not new_binding else "")
+        if bound_task:
+            payload["agent_task_id"] = bound_task
+            ledger["agent_task_id"] = bound_task
         if binding:
             payload["workflow_id"] = binding
         if new_binding or not was_active or ledger.get("awaiting_classification"):
             ledger.update(continuations=0, stagnant_continuations=0, tool_calls=0,
-                          tool_text_chars=0, budget_started_at=time.time())
+                          tool_text_chars=0, recovery_no_progress_reads=0, budget_started_at=time.time())
             ledger.pop("stop_notice_sent", None)
             (ledger_path.parent / f"{ledger_path.stem}.discovery.json").unlink(missing_ok=True)
         ledger["awaiting_classification"] = False
@@ -367,13 +390,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", default="", choices=["", "testing", "execute-only"],
                         help="会话 profile：execute-only 阻断重读来源/重初始化/重进分析")
     parser.add_argument("--workflow-id", default="", help="Explicit workflow binding; omitted on same-task resume")
+    parser.add_argument("--task-id", default="", help="Original business task ID for same-task audited mode synchronization")
     args = parser.parse_args(argv)
     target = Path(args.path).expanduser() if args.path else default_hooks_path()
     try:
-        if (args.profile or args.workflow_id) and not args.activate_session:
-            raise ValueError("--profile / --workflow-id 只能与 --activate-session 一起使用")
+        if (args.profile or args.workflow_id or args.task_id) and not args.activate_session:
+            raise ValueError("--profile / --workflow-id / --task-id 只能与 --activate-session 一起使用")
         if args.activate_session:
-            result = set_session(target, args.activate_session, True, args.profile, args.workflow_id)
+            result = set_session(target, args.activate_session, True, args.profile, args.workflow_id, args.task_id)
         elif args.deactivate_session:
             result = set_session(target, args.deactivate_session, False)
         elif args.apply:

@@ -24,6 +24,10 @@ def main() -> int:
         return 0
     state.record_tool_cost(session_id, payload)
     tool_input = payload.get("tool_input")
+    if tool_name == "mcp__mino__agent_task_reconfigure":
+        if isinstance(tool_input, dict):
+            state.sync_reconfigured_profile(session_id, tool_input, payload.get("tool_response"))
+        return 0
     if tool_name in {"mcp__mino__task_wait", "mcp__mino__task_snapshot"}:
         view = state.find_task_view(payload.get("tool_response"))
         if view is not None and isinstance(tool_input, dict) and view["task_id"] == tool_input.get("task_id"):
@@ -40,9 +44,13 @@ def main() -> int:
     if envelope is None:
         return 0
     ledger = state.read_ledger(session_id)
-    if (ledger.get("execution_checkpoint") and ledger.get("workflow_id") == envelope["workflow_id"]
-            and not (envelope["terminal"] or envelope["paused"])):
+    execute_only = (state.marker_active(session_id)
+                    and state.read_json(state.marker_path(session_id)).get("profile") == "execute-only")
+    if (execute_only and ledger.get("execution_checkpoint") and ledger.get("workflow_id") == envelope["workflow_id"]
+            and not (envelope["terminal"] or envelope["paused"] or envelope["blocked"])):
         return 0
+    if not execute_only:
+        envelope["execution_checkpoint"] = False
     if ledger.get("workflow_id") != envelope["workflow_id"]:
         envelope.update(execution_checkpoint=False, execution_query={})
     state.update_from_response(session_id, envelope)

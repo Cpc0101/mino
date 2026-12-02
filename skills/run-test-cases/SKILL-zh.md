@@ -11,9 +11,15 @@ description: 通过 Nexus 正式执行已实现的 Mino 业务用例，读取原
 
 先按本条请求分类；开发、暂停/取消或歧义不能续跑旧测试。明确续接才重新激活真实 session_id 的原 execute-only/workflow；新任务显式绑定自己。只读响应不激活保护，停用后旧 ledger 不拦截结束。
 
-复用原 task/workflow、锁定来源、完整 ID、目标和固定脚本提交。不得重读/init/理解需求/编写/重复预检或全目录探查；缺绑定明确报哪个字段，不重建。
+先区分人工用例完成与脚本已实现。缺绑定不证明缺脚本，也不直接退出整个任务；有界恢复原 work_package 与授权仓库/已发布映射。已授权补写走 write-test-cases；用户纠正已有 execute-only 模式时先对原 task 审计 agent_task_reconfigure，核验后再显式改本地 profile。按[资产恢复与模式纠正](../mino/references/guide-reuse-the-correct-task-phases-zh.md)，不重建锁源/范围、不丢未知写、不解绑正确 workflow。按明确人工用例完成测试已包含补写脚本这一必要准备，不再问编写授权；仅缺少会改变源/范围/预期的事实才短问。明确禁止编写或只跑指定固定脚本/版本且证实缺脚本时报告具体非最终缺口。
+
+确认 execute-only 后复用原 task/workflow、锁定来源、完整 ID、目标和固定脚本提交。不得重读/init/理解需求/编写/重复预检或全目录探查；可恢复绑定有界补齐，不重建。
 
 一次 agent_workflow_get(section="execution",limit=5) 带原环境/app/surface/order，表尾 source_desc 并保留锁定 sheet。按 next_action 精确派 run_formal 的固定 revision/client_request_id，wait_formal 等原任务；首条事实仅同参数 work_package。截断 manifest 不派单。
+
+用户明确复测才在 execution/work_package 查询配对传 rerun_case_ids（原 ID 列表，不是字符串）与稳定 rerun_request_id；检查点、等待、压缩/续跑上下文完整保留这两个字段。只有新授权复测请求才允许新 attempt；run_full_manifest 使用返回的新稳定 client_request_id 与封存完整 manifest 配方。已 admitted 的老请求返回 wait_formal/review_formal，只读恢复原 task/request，不换 ID、不重派。review_formal 的原封存证据判定、要求的回执送达及待回写/reconcile 未完成仍须续接，执行终态不等于最终交付；这些只读响应不激活已解除/未激活会话。
+
+保留复测 query 是恢复身份，不是无限轮询指令。先做真实判定/回写；有证据变化后按原请求刷新一次，遵循服务端确定的完成/查询转换。writeback/reconcile_writeback 都是待办：case_sheet_writeback 沿用原关联 agent_task_id、已判定候选和核验过的结果列绑定；case_sheet_reconcile 按原持久 writeback_id 只读核对，不重放未知写，只有 confirmed 持久回执才完成回写。report 只表示查询完成，不表示 PASS 或 workflow 最终交付；结论仍取决于封存证据与交付门槛。核对期间保留复测 ID、request ID 及已 admitted task/client_request_id，不移除配对字段制造完成、不重派。若已确认复核/回写完成但部署服务无法给出支持的转换，报告具体非最终能力缺口，不反复读同一 review 预览。
 
 多步 QA 先真实看板及可见 startup_message/board_url，沿用 agent_task_id；intent=execute_only，实际 preparation/verification/report，不加 analysis。hooks 安装另需确认。
 

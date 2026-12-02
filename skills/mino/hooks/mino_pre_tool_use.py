@@ -165,7 +165,8 @@ def main() -> int:
         return 0
     tool_name = str(payload.get("tool_name") or "")
     budget = continuation.budget_note(continuation.read_ledger(payload.get("session_id")))
-    reporting = tool_name in {"mcp__mino__agent_task_event", "mcp__mino__agent_task_get", "mcp__mino__agent_task_question"}
+    reporting = tool_name in {"mcp__mino__agent_task_event", "mcp__mino__agent_task_get", "mcp__mino__agent_task_question",
+                              "mcp__mino__agent_task_reconfigure", "mcp__mino__agent_task_unlink"}
     if tool_name == "mcp__mino__agent_workflow_report":
         reporting = isinstance(payload.get("tool_input"), dict) and payload["tool_input"].get("final") is False
     blocked_budget = bool(budget) and not reporting
@@ -192,11 +193,15 @@ def main() -> int:
             )
         if blocked_redesign:
             reason = (
-                "This session is execute-only: the user already locked the case source, workflow, and scripts. "
+                "This session is configured execute-only; the marker is not proof that scripts exist. "
                 "Reuse the original task/workflow IDs, source snapshot, complete case-ID list, and script revision; "
                 "call agent_workflow_get and go straight to preparation/verification/report. Do not re-read the source, "
                 "reinitialize the workflow, or re-enter analysis/authoring. If the workflow or script binding is missing, "
-                "report the concrete gap instead of reconstructing scope."
+                "resolve the concrete binding gap without reconstructing scope or assuming scripts are absent. "
+                "Manual cases completed is not script implementation. For an explicit human mode correction, "
+                "use agent_task_reconfigure on the original task with its expected_revision and stable event_id, "
+                "verify the audit result, then explicitly activate the corrected local profile. "
+                "Keep locked source/scope and original unknown-write recovery IDs; do not rebuild the task."
             )
         if blocked_environment:
             reason = (
