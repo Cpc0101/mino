@@ -14,7 +14,7 @@ Rules:
 - Use platform-supported observed resource_id/text/content_desc or Web role/attribute/container relationships. Source wording/Chinese button nickname/label is not a selector. OCR is explicit, not native-failure fallback.
 - Require unique targets: prefer unique resource_id, then content_desc, then text; distinguish clickable button from same-text noninteractive title. Anchors must be observed on that screen.
 - When source wording matches an observed node, use its actual text/description. Otherwise visual evidence narrows a region, then compare real nodes and verify in the next same-session fragment. Do not save visual bounds/coordinates as selectors.
-- selector plus selectors may provide verified alternatives; current resolution order is resource_id → text → content_desc → contains → class. Narrow duplicate text with actual IDs/containers.
+- During authoring only, compare Scout-observed role/name, bounded regex and centralized aliases to establish one unique business component. Freeze a single verified selector in the delivered page control; formal execution must not iterate aliases/selectors, scan candidates, choose the first match or fall back to coordinates. Missing/ambiguous frozen controls block execution. Narrow duplicate text with actual IDs/containers.
 - Content controls use runtime object identity/container relationships, not the first card by default; index only when source requires position and channel supports it.
 
 | Avoid | Use |
@@ -28,3 +28,9 @@ Rules:
 | platform branches | page locator_spec cells |
 
 These constructs may not be universally intercepted at runtime, but bypass evidence/timeouts/cancellation; static check and repair are required.
+
+## Exploration is not formal execution
+
+Authoring may try evidence-grounded candidate components and provisional expectations to discover the correct path. Record candidate tag/role/name/class/bounds, current URL and Scout screenshot artifact; no candidate means no click. Only a runtime-confirmed debug/authoring lane grants exploration, never a script-declared purpose alone. Freeze the successful unique locator and source-linked expectation before formal admission.
+
+With a Scout runtime exposing `case.authoring` and `nexus.inconclusive`, unresolved non-assertion authoring steps can record and continue independent probes. Never use that branch during formal execution or around business checks. Unknown writes, cancellation and budget boundaries always stop. If the deployed runtime lacks this API, preserve its concrete blocked receipt instead of emulating the gate. Any unresolved step prevents business PASS and path validation; debug completion proves observation only.

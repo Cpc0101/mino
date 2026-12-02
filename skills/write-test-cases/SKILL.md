@@ -24,6 +24,8 @@ Completed manual cases are authoring inputs, not implemented scripts. Completing
 
 ## Read only the needed extension
 
+Fixture availability is current scoped evidence, not an account-table role label. User corrections and verified owner-as-admin mappings supersede old "no administrator" assumptions; the same account may have different roles in different teams. Check the actual team, membership, subscription and asset/job preconditions before declaring a fixture blocker. A `blocked()` call must cite the specific missing state and evidence; do not prewrite unconditional blockers or batch-label untouched cases BLOCKED.
+
 If supported by the deployed schema, `agent_guide(section="extensions",topic=<needed topic>)` provides one server contract, not the full guide; otherwise use the available brief contract. Existing references: [debug workspaces](references/debug-workspaces.md), [session/authentication](references/session-authentication.md), [runtime data/flows](references/runtime-data-and-flows.md), [long flows](references/guide-long-flows.md). Missing reusable inputs use the authorized asset/preparation path; unknown writes are recovered, not replayed.
 
 Report batches and concrete gaps alongside required immediate formal receipts, deduplicated by receipt_id. Detailed testing_plan evidence stays in Workbench; its board does not replace required receipts. Don't alter the source to manufacture PASS. `all_implemented` proves scripts written, not tests passed; incomplete verification is a non-final delivery. Client continuation budgets bound calls/text/time and do not cancel server execution or prove completion.
@@ -31,3 +33,5 @@ Report batches and concrete gaps alongside required immediate formal receipts, d
 ## Source understanding and tool contracts
 
 For new/changed requirements or missing page-entry knowledge, read [product context](../product-context/SKILL.md) before UI probing. For the selected Feishu/Figma operation use [tool knowledge](../tool-knowledge/SKILL.md); installed CLI contracts and frozen source versions are authoritative. Existing execute-only work never rereads these sources.
+
+Source/UI drift, mapping repair or stalled probes: read [source/runtime calibration](references/source-runtime-calibration.md). This does not activate a testing workflow for product development.

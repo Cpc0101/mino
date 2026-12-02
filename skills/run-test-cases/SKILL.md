@@ -23,6 +23,10 @@ For multi-step QA, announce the real task board before business actions and pass
 
 ## Dispatch → summary → changes → evidence
 
+Before the first formal case requiring sheet writeback, validate the output binding read-only with `expected_spreadsheet_token` and `expected_sheet_id`. `workflow_writeback_source_mismatch` is a real incompatibility, not merely a display filter: `case_sheet_writeback` requires a locked sheets input or an audited equivalent sheets output. Running a case cannot repair a CSV lock. Do not probe compatibility by writing, clone a task, replace the registry source or discard explicit source constraints. Preserve the original scope/evidence. If the deployed catalog exposes `agent_workflow_sheet_output_preview` / `agent_workflow_sheet_output_bind`, follow [equivalent output binding](references/guide-equivalent-sheet-output.md); otherwise report the unsupported transition. Never replace the input lock. Resume only after a verified binding repair, not speculative init/rebind loops.
+
+For tail-first requests, complete the first pending case's authoring/preparation → formal verdict → durable writeback before preparing the next batch, unless its own evidenced prerequisite blocks it. Keep one original debug workspace/session; workspace copies and repeated initialization are not progress. Two identical no-progress recovery reads mean deliver the concrete missing binding/evidence, not repeat planning. Unexecuted, fixture-blocked, automation-error and product-failed remain distinct; only sealed formal business assertions justify PASS/FAIL colors.
+
 1. Validate only missing/current execution prerequisites from returned bindings. Read [ownership/admission](references/guide-ownership-and-prerequisites.md) when a prerequisite is missing; [dispatch](references/guide-dispatch-and-follow-up.md) for dispatch fields. Don't scan unrelated repositories or reread known facts.
 2. Call `case_run` once with the frozen revision, original workflow, explicit targets/IDs and original client_request_id. Lost ACK: recover the original request/task before any bounded idempotent retry. Acceptance is not PASS.
 3. When supported by the deployed schema, read `task_snapshot(view="summary")`; retain task_id and version. Use `task_wait(after_version=version,timeout_sec=30)` while execution_pending. No change: keep the checkpoint, do not reread workflow/source/catalog/events. This is bounded waiting, not a server-driven wakeup.
@@ -44,3 +48,5 @@ When progressive MCP is exposed by the deployed schema, search names for the cur
 | Formal Feishu result writeback | [Execute-only details](references/guide-execute-only-preparation-is-not-requirement-analysis.md) |
 
 A preparation/debug pass is not formal verification. Product failures remain failures; repair only proven script/source issues, preserve original expectations, and rerun only affected authorized units. Cancellation ACK is not worker stop; unknown writes retain isolation. Don't retry a failure without new evidence. Respect hook call/text/time budgets; deliver a non-final checkpoint when exhausted, not a completed verdict.
+
+Source/UI drift, mapping repair or stalled probes: read [source/runtime calibration](references/source-runtime-calibration.md). This does not activate a testing workflow for product development.

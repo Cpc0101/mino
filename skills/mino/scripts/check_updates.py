@@ -22,6 +22,22 @@ SKILL_VERSION_API_URL = "https://api.github.com/repos/Cpc0101/mino/contents/VERS
 SKILL_VERSION_URL = "https://raw.githubusercontent.com/Cpc0101/mino/main/VERSION"
 SCOUT_MANIFEST_URL = "https://github.com/Cpc0101/MinoScout/releases/latest/download/manifest.json"
 SEMVER = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
+VERSION_ORDER = re.compile(
+    r'[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+    r'(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?'
+    r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?')
+
+
+def _version_key(value):
+    match = VERSION_ORDER.fullmatch(str(value or '').strip())
+    if not match:
+        return None
+    parts = []
+    for part in match[4].split('.') if match[4] else []:
+        if part.isdigit() and len(part) > 1 and part[0] == '0':
+            return None
+        parts.append((0, int(part)) if part.isdigit() else (1, part))
+    return tuple(int(match[i]) for i in (1, 2, 3)), not bool(match[4]), tuple(parts)
 
 
 def _semver(value: str) -> tuple[int, int, int] | None:
@@ -144,8 +160,8 @@ def _skill_roots() -> list[Path]:
 
 
 def _compare_state(current: str, latest: str) -> str:
-    current_semver = _semver(current)
-    latest_semver = _semver(latest)
+    current_semver = _version_key(current)
+    latest_semver = _version_key(latest)
     if not current_semver or not latest_semver:
         return "unknown"
     return "update_available" if current_semver < latest_semver else "current"
@@ -236,7 +252,7 @@ def _fallback_scout_check(timeout: float) -> dict[str, Any]:
         "build_id": str(manifest.get("build_id") or row.get("build_id") or latest),
         "release_tag": str(manifest.get("release_tag") or ("v" + latest if latest else "")),
         "manifest_url": url,
-        "requires_confirmation": True,
+        "requires_confirmation": _compare_state(current, latest) == "update_available",
         "method": "status+manifest",
     }
 
@@ -255,7 +271,19 @@ def _check_scout(timeout: float) -> tuple[dict[str, Any], list[str]]:
         )
         data = json.loads(result.stdout or "{}")
         if result.returncode == 0 and isinstance(data, dict) and data.get("ok"):
-            data["state"] = "update_available" if data.get("update_available") else "current"
+            current, latest = _version_key(data.get('current')), _version_key(data.get('latest'))
+            if current is None or latest is None:
+                data.update(state='unknown', update_available=False, version_relation='unknown',
+                            reason='version_comparison_unknown')
+            elif current > latest:
+                # Older Scout binaries reported every changed layer as an upgrade.
+                data.update(state='current', update_available=False, version_relation='local_ahead',
+                            downgrade_available=True, reason='remote_release_older_than_installed',
+                            mode='local_ahead', bytes=0, layers=[])
+            else:
+                data["state"] = data.get('state') if data.get('state') == 'unknown' else (
+                    "update_available" if data.get("update_available") else "current")
+            data["requires_confirmation"] = data["state"] == "update_available"
             data["method"] = "mino-scout update-check"
             return data, ["scout"] if data["state"] == "update_available" else []
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):

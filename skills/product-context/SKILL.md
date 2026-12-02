@@ -38,3 +38,5 @@ Before Scout UI probing, state which case/fact is blocked, the source-backed can
 A failed probe gets one evidence-based correction. If the next bounded probe still supplies no new fact, stop that path and record sources checked, actual role/environment/build, observations, missing clue and the next needed input. Do not rename the same search, try guessed routes, or switch models to reset the budget. Independent cases continue. Server-returned workflow budgets remain authoritative.
 
 After a path is verified, reuse stable object/page/action identities in existing pages/shared helpers and propose source-linked application knowledge through the normal review flow. Figma nodes/bounds never become verified runtime locators. Formal assertions remain on Scout and retain the original case expectations.
+
+Source/UI drift, mapping repair or stalled probes: read [source/runtime calibration](references/source-runtime-calibration.md). This does not activate a testing workflow for product development.

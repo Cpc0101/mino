@@ -30,6 +30,12 @@ Translate `lark-cli domain shortcut --flag=value` to `command=[domain,shortcut]`
 
 Check three distinct completeness layers: CLI process output (`cli_output_truncated` is an error), upstream paging/truncation fields, and the actual expected source ID/row set. A nonempty result or `ok=true` does not prove the whole source. Never turn display-formatted long IDs into exact identifiers. For source cases keep Wiki token, workbook token, sheet ID, exact range, revision and complete ID manifest; after writeback read values/styles by the same case-to-row mapping.
 
+For the installed Wiki shortcut, use `options={"node-token": "<wiki-token>"}`, not `token`; verify that node's command help. Source cells use `include="value"` and bounded row pages on the same sheet when supported; styles/formulas are for exact output-cell verification. A partial `actual_range` is incomplete even without `has_more`. Never shorten a full source or switch to CSV merely to fit an output limit. Match workbook token, sheet ID, range and columns before refreshing a source; source-list unit previews are not scope manifests.
+
+`mino-scout status` and `mino-scout probe` are local lifecycle checks. There is no `mino-scout devices` command. Inventory uses Mino MCP `device_list` after discovering its deployed schema; minimal global CLI help is not permission to invent a subcommand.
+
+For a deployed `sheets +cells-get` shortcut with separate `sheet-id`, pass the workbook token and `sheet-id` separately, with `range="A1:I234"`; a sheet ID embedded in `range` can be interpreted as a sheet *name*. On `cli_output_truncated`, bisect the same physical row range, assemble every page, and check `actual_range`, `row_indices`, `col_indices` and provider revision. Hidden/filtered/reordered rows must not be located by array offsets. Do not turn a successful 60-row source into the 233-case manifest.
+
 ## Figma operation knowledge
 
 Read [Figma source adapter](references/figma.md) only when a design link is involved. Official guidance and MCP skills are linked there; Mino's current adapter is read-only REST, **not** a `use_figma` JavaScript executor. Available tools must be discovered from the deployed MCP, not inferred from this skill.

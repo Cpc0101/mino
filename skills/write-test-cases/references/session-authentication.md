@@ -45,6 +45,8 @@ Interest onboarding does not prove logged out; dismissing it proves neither back
 
 ## One OTP request boundary
 
+For account switching, first identify the current context. Reuse a verified matching identity; otherwise use the supported fresh-context/account-bound launch or a verified visible logout/login flow. After logout, wait for the observed logged-out entry, then the actual form, then verify the requested identity and target readiness after submission. Do not treat a failed `ensure_login_panel` probe as proof of either login or logout. `CN login panel did not appear` is an automation/preparation error until Scout evidence distinguishes wrong entry/locator, retained identity, navigation timeout or a real login-under-test failure. Capture bounded URL, visible login controls and redacted identity evidence at the failing transition; never turn that exception into a product FAIL or clear unknown-write resources to retry it.
+
 Supported nodes prepare request=scout.otp_request(account) BEFORE issuance, establish precise network response window BEFORE click (do not success-filter errors), trigger/verify real HTTP/business outcome, then scout.otp(account,request=request). Fixed policy may yield None without issuance failure. Unsupported nodes disclose capability, never fabricate inbox baseline. Each actual new issuance has new boundary, not old mail/other account request.
 
 - While OTP runs, read original command using debug_case_status(session_id,client_request_id) and actual otp_wait if available. session_events cursor pages run/snapshot.payload.otp_wait provide progress; metadata publication is not a new dedicated MCP endpoint. Missing projection/events means no progress evidence, not no mail/issuance.
@@ -54,6 +56,31 @@ Supported nodes prepare request=scout.otp_request(account) BEFORE issuance, esta
 - Separate preparation/connect/search/read/match/complete/fail/cancel; total duration is not all delivery delay. Once original OTP passed, stop mail investigation and check login/business/onboarding.
 - Timeout/cancel first verifies original stop/write state. New retry/issuance needs new facts/explicit basis/budget and preserved old failure; no request-ID bypass.
 - Report only redacted request reference/phase/time/count/reason/evidence. No OTP/password/token/cookie/full email. Button success is not issuance, OTP success is not authentication.
+
+## Tabs are not account isolation
+
+An additional tab in an existing actor/context shares its cookies and storage; `open_tab` is not a logout, fresh identity or login readiness assertion. Prefer a supported account-bound fresh context for a different identity. Within the already verified same identity/origin, the existing supported navigation contract and a bounded target-readiness assertion avoid gratuitous new-tab creation. Discover deployed support rather than guessing options on `open_tab`.
+
+A navigation timeout is an automation error until source-bound login/business assertions establish a product discrepancy. If `write_outcome_unknown` follows navigation, retain the first failed action/event/request; later read fragments blocked by the latch are not a new root cause. Read `session_record.first_unknown_write` when supported, then original event evidence; absent legacy metadata is not proof of no write. Never replay or release because a new tab was closed.
+
+## SDK and authentication diagnostics
+
+Use `case.scout.wait/otp` for local waiting/codes, not `case.nexus.scout`. Source checks on supported Scout identify unknown namespace methods before device execution; discover that node's API instead of retrying a spelling. For authoring observations, use the supported `case.nexus.note("facts", facts=...)` receipt; raising `RuntimeError` to print data falsely labels an otherwise successful probe as a script failure. Notes are observations, not assertions or business PASS.
+
+On supported authenticated `app.launch` paths, `auth_preparation.stage` identifies controls/snapshot/launch/identity/readiness/entry. `web_auth_identity_unverified` means missing, ambiguous, hidden or incomplete identity evidence, not an expired credential; only a complete unique visible identity with a different value supports mismatch invalidation. Readiness and URI failures preserve the credential. Diagnostic failure must preserve the original error/request/unknown-write receipt; a diagnostic note is never permission to retry or release.
+
+## Reading original debug evidence
+
+`debug_case_execute` acceptance and `debug_case_status` / `debug_case_wait` completion are control receipts, not guaranteed complete output or business PASS. Keep the original full session_id and client_request_id; use wait's next_version, never redispatch to obtain logs. Discover exact `session_events`, `session_record` and `session_artifact` schemas once. A zero-match multiword search does not establish a missing tool; try the exact known name or returned group once, then report the concrete capability error.
+
+Read original events with `from_seq` (exclusive); continue with `next_seq` while has_more. Legacy events use their returned next_from_seq. A byte limit can return fewer than requested limit; a short page alone is not EOF. Select the original debug/started and debug/finished payload.request_id matching client_request_id, and the tool/call + tool/result action_seq in that fragment's first_action_seq/last_action_seq. Do not attach the latest run/snapshot or another command's output to an old request.
+
+- Tool results may include `payload.data.stdout`; absent stdout is unknown/not emitted, not a product failure. Python print is not a guaranteed structured-output interface.
+- `case.nexus.note("facts", facts=...)` records `script/note.payload` text/fields when supported. Read that event; do not deliberately raise RuntimeError to transmit probe facts.
+- `debug/finished.payload` carries the command status, assertions and action bounds. Notes/stdout are observations; only source-bound assertions from formal sealed execution support a business verdict.
+- For an event artifact_id, use session_artifact and assemble bytes with `offset += bytes_read` until eof, validate whole-file sha256, then decode UTF-8/JSON. Characters are not byte offsets; never infer full output from a truncated preview. Screenshots use session_screenshot.
+
+If the original Scout is unavailable or evidence expired, retain the precise unavailable receipt and stop inventing API/file paths. Evidence reads never justify releasing an unknown write or replaying a fragment.
 
 ## Inputs/output isolation
 
