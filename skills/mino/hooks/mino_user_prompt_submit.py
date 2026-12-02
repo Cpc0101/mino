@@ -36,6 +36,16 @@ def handle(payload: dict, session_id: str) -> int:
         "Installation status is not proof this turn is bound. Do not end unfinished QA with a future promise; "
         "execute the concrete next step or deliver an evidenced non-final blocker/checkpoint in the user's language."
     )
+    checks = state.read_json(state.session_checks_path(session_id))
+    completed = [name for name, receipt in checks.get('completed', {}).items()
+                 if isinstance(receipt, dict) and receipt.get('fingerprint') == state.installation_fingerprint()]
+    if checks.get('session_id') == session_id and completed:
+        identity += (' Completed checks in this SAME client session: '
+                     + json.dumps(sorted(completed), ensure_ascii=False)
+                     + '. Compaction, a new turn, or same-task activation does not reset these receipts. '
+                     'Do not rerun preflight or completed guide/schema discovery; reuse the cached result. ')
+    identity += (' On the first QA preflight only, pass --session-id ' + shlex.quote(session_id)
+                 + ' to check_updates.py. Use --refresh only for explicitly requested maintenance or a confirmed installation change.')
     if not state.marker_active(session_id) and (not ledger.get("required") or ledger.get("awaiting_classification")):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                          "additionalContext": identity}}, ensure_ascii=False))

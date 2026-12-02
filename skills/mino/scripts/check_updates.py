@@ -494,13 +494,7 @@ def _build_consent_actions(
     return actions
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--json", action="store_true", help="兼容参数；始终输出 JSON")
-    parser.add_argument("--timeout", type=float, default=8.0)
-    args = parser.parse_args(argv)
-    timeout = max(1.0, min(args.timeout, 30.0))
-
+def run_checks(timeout: float) -> dict:
     latest = os.environ.get("MINO_SKILL_LATEST_VERSION", "").strip().lstrip("vV")
     latest_source = "override" if latest else ""
     latest_error = ""
@@ -559,9 +553,52 @@ def main(argv: list[str] | None = None) -> int:
             "guard 是本地 guardrail，不是管理员级强制禁用。"
         ),
     }
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--json', action='store_true')
+    parser.add_argument('--timeout', type=float, default=8.0)
+    parser.add_argument('--session-id', help="Real client session ID; reuse this session's completed preflight")
+    parser.add_argument('--refresh', action='store_true', help='Explicit maintenance or changed local installation')
+    parser.add_argument('--session-cache-dir', type=Path, help='Managed hook directory, for isolated verification')
+    args = parser.parse_args(argv)
+    timeout = max(1.0, min(args.timeout, 30.0))
+    if not args.session_id:
+        out = run_checks(timeout)
+    else:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hooks'))
+        import mino_continuation as state
+        base = args.session_cache_dir or Path(os.environ.get('CODEX_HOME') or str(Path.home() / '.codex')) / 'hooks'
+        with state.session_transaction(args.session_id, base):
+            path = state.session_checks_path(args.session_id, base)
+            checks = state.read_json(path)
+            fingerprint = local_fingerprint(base)
+            previous = checks.get('preflight') if checks.get('session_id') == args.session_id else None
+            if (not args.refresh and isinstance(previous, dict)
+                    and previous.get('fingerprint') == fingerprint
+                    and isinstance(previous.get('result'), dict)
+                    and previous['result'].get('check_complete') is True):
+                out = {**previous['result'], 'cache_hit': True}
+            else:
+                out = run_checks(timeout)
+                if checks.get('session_id') != args.session_id:
+                    checks = {'session_id': args.session_id, 'completed': {}}
+                checks.pop('preflight', None)
+                checks.setdefault('completed', {}).pop('startup:preflight', None)
+                if out.get('check_complete') is True:
+                    checks['preflight'] = {'fingerprint': local_fingerprint(base), 'result': out}
+                    checks['completed']['startup:preflight'] = {'checked_at': out['checked_at'], 'fingerprint': local_fingerprint(base)}
+                state.atomic_write(path, checks)
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0
 
 
-if __name__ == "__main__":
+def local_fingerprint(base: Path | None = None) -> str:
+    import mino_continuation as state
+    return state.installation_fingerprint(base)
+
+
+if __name__ == '__main__':
     sys.exit(main())

@@ -31,3 +31,5 @@ If not `current`, explain that skill/MCP instructions guide selection while the 
 6. Continue according to the actual MCP/CLI/install need and preflight state. Report `unknown` honestly.
 
 Versions `0.1.15` and earlier lack this unified preflight entry. Use `update-skills` to install `0.1.16+` after approval, then start a new session; the agent executes installation.
+
+Session preflight uses `check_updates.py --json --session-id <real-client-session-id>`. The completed result persists independently of turn activation and context compaction. No session ID means a standalone uncached diagnostic, not a QA startup. `--refresh` is only for explicit maintenance; local skill-version/Scout-binary changes invalidate the cached preflight automatically. A cached `checked_at` is the original observation time, not a new network verification. Completed brief/full guide sections and normalized tool-schema queries are reused through hook receipts in both QA profiles; errors and incomplete checks remain retryable.

@@ -39,7 +39,7 @@ HOOK_SPECS: dict[str, dict[str, Any]] = {
     },
     "PostToolUse": {
         "script": "mino_post_tool_use.py",
-        "matcher": r"^mcp__mino__.*$",
+        "matcher": "*",
         "status": "Recording Mino workflow continuation state",
         "timeout": 3,
     },

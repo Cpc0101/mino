@@ -44,3 +44,5 @@ execute-only 复用锁定 workflow/来源/完整 ID/版本，不重读或 init/�
 hooks 透传 tool_invoke 后应用原保护；续接有独立调用次数/文本量/耗时预算，文本字符不等于付费 token。耗尽保留进度并交付非最终检查点，不标通过/完成。显式人工恢复才重置预算。只读响应不能激活测试；已停用、过期、待分类的 session 或旧 required=true 不触发 Stop。外部 Agent 不会被服务自动唤醒。
 
 仅按需读[会话 guard](references/guide-persistent-routing-and-optional-turn-scoped-guard-zh.md)、[发布](references/delivery-and-git-zh.md)、[资产](references/test-assets-zh.md)、[调查预算](references/workflow-ledger-zh.md)，不预加载全部引用。
+
+同一会话预检使用 `check_updates.py --json --session-id <真实客户端session_id>`，成功结果独立于每轮激活和上下文压缩保留。无 session_id 是独立的不缓存诊断，不是 QA 启动。`--refresh` 仅用于明确维护；本地 skill 版本或 Scout 可执行文件变化会自动失效预检缓存。缓存 checked_at 保留原观察时间，不表示重新联网核验。两个 QA profile 都复用成功的 guide/schema 回执；失败和不完整检查允许重试。

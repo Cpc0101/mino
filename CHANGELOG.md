@@ -1,3 +1,12 @@
+## 0.1.49 · 2026-12-02
+
+- 同会话预检新增真实 session_id 缓存；保留原 checked_at，十分钟间隔、任务切换/续跑与压缩不清除成功回执。
+- testing 和 execute-only 都复用成功 guide/schema；规范化默认值、查询空白与非语义参数；返回可复用原结果，不要求 Agent 猜测 schema。
+- PostToolUse 覆盖本地预检；失败封套和嵌套错误不记成功，失败释放短期重试额度；不完整预检重试。
+- 本地版本、Scout 二进制或托管 hooks 变化自动失效缓存；明确 --refresh 强制维护核验；服务端 tool_schema_changed 解除 schema 缓存。
+- 成功回执独立于每轮 discovery 限额；Prompt 重注入有效会话完成项。仅记录托管检查信息，不读客户端历史或操作业务任务。
+- 新增隔离烟测覆盖两个 profile、十分钟间隔、恢复/切换、新会话、失败回显、显式刷新、版本变化与并发预检单次执行。安装和 hooks 信任仍需明确授权及新会话加载。
+
 ## 0.1.48 · 2026-12-02
 
 - 修复 testing/full 模式忽略 live execution/work_package 检查点；保留编写能力、原范围/顺序和请求身份，不强制 execute-only。

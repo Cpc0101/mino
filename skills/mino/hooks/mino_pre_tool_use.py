@@ -98,6 +98,9 @@ def execute_only_violation(payload: dict, state: dict) -> bool:
 
 
 def repeated_discovery(payload: dict, state: dict) -> bool:
+    if continuation.completed_discovery(payload):
+        return True
+    identity = continuation.discovery_identity(payload)
     name, args = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(args, dict):
         return False
@@ -112,6 +115,8 @@ def repeated_discovery(payload: dict, state: dict) -> bool:
             return False
         category = ('feishu-command-discovery' if state.get('profile') == 'execute-only'
                     else 'source-command:' + json.dumps(args, sort_keys=True, ensure_ascii=False))
+    elif identity:
+        category = identity
     elif state.get('profile') != 'execute-only':
         return False
     elif name == "mcp__mino__agent_guide":
@@ -201,10 +206,11 @@ def handle(payload: dict) -> int:
         if blocked_budget:
             reason = (budget or "Mino blocked/non-final checkpoint handoff; no new business actions.") + " Preserve original task/workflow IDs and deliver agent_workflow_report(final=false); do not mark completed. Explicit human resume resets the turn budget."
         if blocked_discovery:
+            cached_reason = continuation.discovery_reuse_message(payload) if continuation.completed_discovery(payload) else ""
             reason = (
                 "Mino source/tool discovery budget exhausted. Use the existing execution checkpoint or "
                 "report which binding, source range, or UI fact is missing. Do not retry with cosmetic argument "
-                "changes, scan unrelated paths, or restart preflight."
+                "changes, scan unrelated paths, or restart preflight." + cached_reason
             )
         if blocked_redesign:
             reason = (

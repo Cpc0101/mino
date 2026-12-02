@@ -24,6 +24,7 @@ def main() -> int:
 
 def handle(payload: dict, session_id: str) -> int:
     payload = state.effective_tool(payload)
+    state.record_discovery(payload)
     tool_name = str(payload.get("tool_name") or "")
     if not tool_name.startswith("mcp__mino__"):
         return 0

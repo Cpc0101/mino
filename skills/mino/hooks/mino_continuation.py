@@ -857,3 +857,188 @@ def record_continuation(session_id: str) -> dict:
     ledger["last_continuation_at"] = time.time()
     write_ledger(session_id, ledger)
     return ledger
+
+def discovery_identity(payload: dict) -> str:
+    """Normalize stable discovery purposes independently of request formatting."""
+    payload = effective_tool(payload)
+    name, args = payload.get('tool_name'), payload.get('tool_input')
+    if not isinstance(args, dict):
+        return ''
+    def clean(value):
+        return ' '.join(str(value or '').split())
+    if name == 'mcp__mino__agent_guide':
+        return 'guide:' + json.dumps([clean(args.get('detail') or 'brief'), clean(args.get('section')), clean(args.get('topic'))])
+    if name == 'mcp__mino__tool_search':
+        return 'schema:' + json.dumps([clean(args.get('name')), clean(args.get('query')), clean(args.get('group'))])
+    if name in {'exec', 'exec_command', 'shell_command', 'shell', 'bash', 'functions.exec_command', 'functions_exec_command'}:
+        import shlex
+        try:
+            tokens = shlex.split(str(args.get('cmd', args.get('command', ''))))
+        except ValueError:
+            return ''
+        for index, token in enumerate(tokens[:-1]):
+            if re.fullmatch(r'python(?:3(?:\.\d+)?)?', Path(token).name) and Path(tokens[index + 1]).name == 'check_updates.py':
+                if '--refresh' not in tokens:
+                    return 'startup:preflight'
+    return ''
+
+
+def session_checks_path(session_id: str, base: Path | None = None) -> Path:
+    key = session_key(session_id)
+    if key is None:
+        raise ValueError('Invalid session_id')
+    return (base or hooks_dir()) / 'mino-test-runs' / f'{key}.checks.json'
+
+
+def installation_fingerprint(base: Path | None = None) -> str:
+    import shutil
+    configured = os.environ.get('MINO_SKILL_ROOTS', '').strip()
+    if configured:
+        roots = [Path(item).expanduser() for item in configured.split(os.pathsep) if item.strip()]
+    else:
+        roots = [Path(os.environ.get('CODEX_HOME') or '~/.codex').expanduser() / 'skills',
+                 Path('~/.cursor/skills').expanduser(), Path('~/.claude/skills').expanduser()]
+        roots = [root for root in roots if root.exists()]
+    versions = []
+    for root in roots:
+        try:
+            version = (root / 'VERSION').read_text().strip().lstrip('vV')
+        except OSError:
+            version = ''
+        versions.append((str(root), version))
+    paths = [(base or hooks_dir()) / name for name in (
+        'mino_continuation.py', 'mino_pre_tool_use.py', 'mino_post_tool_use.py',
+        'mino_user_prompt_submit.py', 'mino_stop_continue.py')]
+    exe = shutil.which('mino-scout')
+    if exe:
+        paths.append(Path(exe))
+    stamps = []
+    for path in paths:
+        try:
+            stat = path.stat()
+            stamps.append((str(path), stat.st_size, stat.st_mtime_ns))
+        except OSError:
+            stamps.append((str(path), None, None))
+    return hashlib.sha256(json.dumps([versions, stamps, os.environ.get('MINO_SKILL_LATEST_VERSION', '')], sort_keys=True).encode()).hexdigest()
+
+
+def completed_discovery(payload: dict) -> bool:
+    identity = discovery_identity(payload)
+    if not identity or session_key(payload.get('session_id')) is None:
+        return False
+    checks = read_json(session_checks_path(payload['session_id']))
+    receipt = checks.get('completed', {}).get(identity)
+    return (checks.get('session_id') == payload['session_id'] and isinstance(receipt, dict)
+            and receipt.get('fingerprint') == installation_fingerprint())
+
+
+def discovery_failed(value: Any, depth: int = 0) -> bool:
+    if depth > 8:
+        return True
+    if isinstance(value, str):
+        try:
+            return discovery_failed(json.loads(value), depth + 1)
+        except ValueError:
+            return False
+    if not isinstance(value, dict):
+        return False
+    if failed_envelope(value) or value.get('exit_code') not in (None, 0) or value.get('returncode') not in (None, 0):
+        return True
+    if any(discovery_failed(value.get(key), depth + 1) for key in ('data', 'result', 'output', 'stdout')):
+        return True
+    return any(discovery_failed(item.get('text'), depth + 1)
+               for item in value.get('content', []) if isinstance(item, dict) and item.get('type') == 'text') if isinstance(value.get('content'), list) else False
+
+
+def discovery_response(value: Any, depth: int = 0) -> dict | None:
+    """Accept explicit success envelopes, never an error's nested echoed data."""
+    if depth > 8:
+        return None
+    if isinstance(value, str):
+        try:
+            return discovery_response(json.loads(value), depth + 1)
+        except ValueError:
+            return None
+    if not isinstance(value, dict) or discovery_failed(value):
+        return None
+    if value.get('check_complete') is True and value.get('schema') == 4:
+        return value
+    if value.get('ok') is True or value.get('isError') is False:
+        return value
+    if value.get('exit_code') not in (None, 0) or value.get('returncode') not in (None, 0):
+        return None
+    for key in ('data', 'output', 'stdout', 'result'):
+        found = discovery_response(value.get(key), depth + 1)
+        if found is not None:
+            return found
+    for item in value.get('content', []) if isinstance(value.get('content'), list) else []:
+        if isinstance(item, dict) and item.get('type') == 'text':
+            found = discovery_response(item.get('text'), depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def schema_changed(value: Any, depth: int = 0) -> bool:
+    if depth > 8:
+        return False
+    if isinstance(value, str):
+        try:
+            return schema_changed(json.loads(value), depth + 1)
+        except ValueError:
+            return value.strip() == 'tool_schema_changed'
+    if not isinstance(value, dict):
+        return False
+    if any(value.get(key) == 'tool_schema_changed' for key in ('reason_code', 'error', 'message')):
+        return True
+    if any(schema_changed(value.get(key), depth + 1) for key in ('data', 'result', 'error')):
+        return True
+    return any(schema_changed(item.get('text'), depth + 1) for item in value.get('content', [])
+               if isinstance(item, dict)) if isinstance(value.get('content'), list) else False
+
+
+def record_discovery(payload: dict) -> None:
+    identity = discovery_identity(payload)
+    session_id = payload.get('session_id')
+    if session_key(session_id) is None:
+        return
+    response = payload.get('tool_response')
+    if discovery_failed(response) and schema_changed(response):
+        path = session_checks_path(session_id)
+        checks = read_json(path)
+        if checks.get('session_id') == session_id:
+            checks['completed'] = {key: receipt for key, receipt in checks.get('completed', {}).items() if not key.startswith('schema:')}
+            atomic_write(path, checks)
+    if not identity:
+        return
+    result = discovery_response(payload.get('tool_response'))
+    if result is None or (identity == 'startup:preflight' and result.get('check_complete') is not True):
+        # Explicit failed calls do not consume the legacy in-flight retry quota.
+        path = hooks_dir() / 'mino-test-runs' / f'{session_key(session_id)}.discovery.json'
+        recent = read_json(path)
+        recent.pop(hashlib.sha256(identity.encode()).hexdigest(), None)
+        atomic_write(path, recent)
+        return
+    path = session_checks_path(session_id)
+    checks = read_json(path)
+    if checks.get('session_id') != session_id:
+        checks = {'session_id': session_id, 'completed': {}}
+    completed = checks.setdefault('completed', {})
+    if len(completed) >= 256 and identity not in completed:
+        return
+    encoded = json.dumps(result, ensure_ascii=False)
+    if len(encoded.encode('utf-8')) > 65536:
+        return
+    completed[identity] = {'checked_at': time.time(), 'result': result, 'fingerprint': installation_fingerprint()}
+    if len(json.dumps(checks, ensure_ascii=False).encode('utf-8')) <= 1048576:
+        atomic_write(path, checks)
+
+
+
+def discovery_reuse_message(payload: dict) -> str:
+    checks = read_json(session_checks_path(payload['session_id']))
+    receipt = checks.get('completed', {}).get(discovery_identity(payload), {})
+    result = receipt.get('result')
+    if result is None and discovery_identity(payload) == 'startup:preflight':
+        result = checks.get('preflight', {}).get('result')
+    return ' This discovery already completed in this client session; reuse its receipt, not a new check. Cached result: ' + json.dumps(result, ensure_ascii=False)
