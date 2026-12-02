@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import shlex
@@ -57,6 +58,9 @@ HOOK_SPECS: dict[str, dict[str, Any]] = {
 }
 MANAGED_FILENAMES = {spec["script"] for spec in HOOK_SPECS.values()} | {SHARED_FILENAME}
 SOURCE_DIR = Path(__file__).resolve().parents[1] / "hooks"
+_STATE_SPEC = importlib.util.spec_from_file_location("_mino_guard_continuation", SOURCE_DIR / SHARED_FILENAME)
+_STATE = importlib.util.module_from_spec(_STATE_SPEC)
+_STATE_SPEC.loader.exec_module(_STATE)
 
 
 def source_text(name: str) -> str:
@@ -293,8 +297,13 @@ SESSION_PROFILES = {"": "testing", "testing": "testing", "execute-only": "execut
 
 
 def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = "", workflow_id: str = "", task_id: str = "") -> dict[str, Any]:
-    if not session_id.strip() or len(session_id) > 512:
+    if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512:
         raise ValueError("需要客户端提供的非空 session_id（最长512字符）")
+    with _STATE.session_transaction(session_id, default_script_path(hooks_path).parent):
+        return _set_session(hooks_path, session_id, active, profile, workflow_id, task_id)
+
+
+def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, workflow_id: str, task_id: str) -> dict[str, Any]:
     if not isinstance(workflow_id, str) or len(workflow_id) > 128 or (workflow_id and not workflow_id.strip()):
         raise ValueError("workflow_id must be a nonblank string of at most 128 characters")
     if profile not in SESSION_PROFILES:
@@ -319,12 +328,17 @@ def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = 
                   and type(expires) in (int, float) and now < expires <= now + 86400)
     if active:
         saved_binding = ledger.get("workflow_id") or previous.get("workflow_id") or ""
+        if not (workflow_id or saved_binding):
+            raise ValueError("Fresh activation requires a verified nonempty --workflow-id and explicit --profile")
+        if not workflow_id and not (previous.get("profile") or ledger.get("suspended_profile")):
+            raise ValueError("Unverified saved workflow; supply explicit --workflow-id and --profile")
         saved_task = previous.get("agent_task_id") or ledger.get("agent_task_id") or ""
         if task_id and saved_task and task_id != saved_task and not (workflow_id and workflow_id != saved_binding):
             raise ValueError("A different task requires an explicit new workflow binding")
         new_binding = bool(workflow_id and saved_binding != workflow_id)
         saved_profile = previous.get("profile") or ledger.get("suspended_profile") or "testing"
-        if new_binding and not profile:
+        verified_saved_profile = previous.get("profile") or ledger.get("suspended_profile")
+        if not profile and (new_binding or verified_saved_profile not in {"testing", "execute-only"}):
             raise ValueError("A new workflow binding requires explicit --profile testing or execute-only")
         if not profile:
             profile = (previous.get("profile") or ledger.get("suspended_profile") or "testing")
@@ -342,6 +356,8 @@ def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = 
                 ledger = archived
             else:
                 ledger = {"session_id": session_id, "workflow_id": workflow_id, "required": False}
+        needs_fresh_checkpoint = ledger.get("session_id") != session_id or ledger.get("workflow_id") != binding
+        ledger.update(session_id=session_id, workflow_id=binding)
         if profile != (ledger.get("suspended_profile") or saved_profile):
             # A mode-specific preview must not suppress the corrected workflow's
             # continuation. Source, ordering, run IDs and unknown writes survive.
@@ -353,11 +369,12 @@ def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = 
             ledger["agent_task_id"] = bound_task
         if binding:
             payload["workflow_id"] = binding
-        if new_binding or not was_active or ledger.get("awaiting_classification"):
+        if new_binding or not was_active or needs_fresh_checkpoint or ledger.get("awaiting_classification"):
             ledger.update(continuations=0, stagnant_continuations=0, tool_calls=0,
                           tool_text_chars=0, recovery_no_progress_reads=0, budget_started_at=time.time(),
                           checkpoint_pending=bool(binding))
             ledger.pop("stop_notice_sent", None)
+            ledger.pop("stop_checkpoint", None)
             (ledger_path.parent / f"{ledger_path.stem}.discovery.json").unlink(missing_ok=True)
         ledger["awaiting_classification"] = False
         ledger["suspended_profile"] = profile

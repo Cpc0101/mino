@@ -11,8 +11,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +27,55 @@ MAX_ENVELOPE_CHARS = 262144
 MAX_TOOL_TEXT_CHARS = 250000
 MAX_TOOL_CALLS = 200
 MAX_AUTONOMOUS_SECONDS = 1800
+MAX_CHECKPOINT_CORRECTIONS = 2
+
+_LOCKS: dict[str, threading.RLock] = {}
+_LOCKS_GUARD = threading.Lock()
+_HELD_LOCKS = threading.local()
+
+
+@contextmanager
+def session_transaction(session_id: str, base: Path | None = None):
+    """Serialize marker, ledger and discovery read-modify-write across processes."""
+    key = session_key(session_id)
+    if key is None:
+        raise ValueError("Invalid session_id")
+    path = (base or hooks_dir()) / "mino-test-runs" / f"{key}.lock"
+    identity = str(path.resolve())
+    with _LOCKS_GUARD:
+        lock = _LOCKS.setdefault(identity, threading.RLock())
+    with lock:
+        held = getattr(_HELD_LOCKS, "paths", set())
+        if identity in held:
+            yield
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"\0")
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            _HELD_LOCKS.paths = held | {identity}
+            try:
+                yield
+            finally:
+                _HELD_LOCKS.paths = held
+        finally:
+            os.close(fd)
+
+
+def session_locked(function):
+    @wraps(function)
+    def wrapped(session_id, *args, **kwargs):
+        with session_transaction(session_id):
+            return function(session_id, *args, **kwargs)
+    return wrapped
 
 RECOVERY_ACTIONS = {"inspect_existing_repo", "verify_source_identity", "classify_source_mismatch"}
 RECOVERY_REASONS = {"script_binding_missing", "workflow_environment_reuse_scope_mismatch",
@@ -58,6 +111,7 @@ def _text_chars(value: Any) -> int:
     return 0
 
 
+@session_locked
 def record_tool_cost(session_id: str, payload: dict) -> None:
     if not marker_active(session_id):
         return
@@ -78,6 +132,8 @@ def find_task_view(value: Any, depth: int = 0) -> dict | None:
         parsed = _parse(value)
         return find_task_view(parsed, depth + 1) if not isinstance(parsed, str) else None
     if isinstance(value, dict):
+        if failed_envelope(value):
+            return None
         if isinstance(value.get("task_id"), str) and isinstance(value.get("version"), str) and "execution_pending" in value:
             return value
         values = value.values()
@@ -92,12 +148,13 @@ def find_task_view(value: Any, depth: int = 0) -> dict | None:
     return None
 
 
+@session_locked
 def record_task_view(session_id: str, view: dict) -> None:
     if not marker_active(session_id):
         return
     ledger = read_ledger(session_id)
     original = ledger.get("waiting_task_id")
-    if original and original != view["task_id"]:
+    if not original or original != view["task_id"]:
         return
     if ledger.get("waiting_version") != view["version"]:
         ledger["stagnant_continuations"] = 0
@@ -166,6 +223,7 @@ def marker_active(session_id: str) -> bool:
             and now < expires <= now + MARKER_TTL_SECONDS)
 
 
+@session_locked
 def activate(session_id: str, workflow_id: str = "") -> None:
     path = marker_path(session_id)
     if path is None:
@@ -181,6 +239,7 @@ def activate(session_id: str, workflow_id: str = "") -> None:
     atomic_write(path, payload, 0o600)
 
 
+@session_locked
 def deactivate(session_id: str) -> None:
     path = marker_path(session_id)
     if path is not None:
@@ -212,6 +271,11 @@ def _parse(value: Any) -> Any:
         return value
 
 
+def failed_envelope(value: dict) -> bool:
+    return (value.get("isError") is True or value.get("ok") is False or bool(value.get("error"))
+            or ("code" in value and value["code"] != 200))
+
+
 def successful_agent_task(value: Any, success: bool = False, depth: int = 0) -> dict | None:
     """Read a task view only through successful MCP/HTTP result envelopes."""
     if depth > 8:
@@ -220,8 +284,7 @@ def successful_agent_task(value: Any, success: bool = False, depth: int = 0) -> 
         parsed = _parse(value)
         return successful_agent_task(parsed, success, depth + 1) if not isinstance(parsed, str) else None
     if isinstance(value, dict):
-        if (value.get("isError") is True or value.get("ok") is False or value.get("error")
-                or ("code" in value and value["code"] != 200)):
+        if failed_envelope(value):
             return None
         success = success or value.get("ok") is True or value.get("isError") is False
         if (success and isinstance(value.get("task_id"), str) and type(value.get("revision")) is int
@@ -239,6 +302,7 @@ def successful_agent_task(value: Any, success: bool = False, depth: int = 0) -> 
     return None
 
 
+@session_locked
 def sync_reconfigured_profile(session_id: str, query: dict, response: Any) -> bool:
     """Synchronize an active same-task execute-only guard after a committed CAS."""
     if not marker_active(session_id):
@@ -269,7 +333,7 @@ def sync_reconfigured_profile(session_id: str, query: dict, response: Any) -> bo
                   blocked=hard_blocked, reason=ledger.get("reason", "") if hard_blocked else "",
                   required=not (hard_blocked or ledger.get("paused") or ledger.get("terminal")))
     ledger["stagnant_continuations"] = 0
-    ledger.pop("stop_notice_sent", None)
+    ledger.pop("stop_checkpoint", None)
     write_ledger(session_id, ledger)
     return True
 
@@ -279,10 +343,10 @@ def find_continuation(value: Any, depth: int = 0) -> dict | None:
     if depth > 8:
         return None
     if isinstance(value, str):
-        return find_continuation(_parse(value), depth + 1)
+        parsed = _parse(value)
+        return find_continuation(parsed, depth + 1) if not isinstance(parsed, str) else None
     if isinstance(value, dict):
-        if (value.get("isError") is True or value.get("ok") is False or value.get("error")
-                or ("code" in value and value["code"] != 200)):
+        if failed_envelope(value):
             return None
         candidate = value.get("continuation")
         if isinstance(candidate, dict) and "required" in candidate:
@@ -307,8 +371,7 @@ def find_execution_view(value: Any, depth: int = 0) -> dict | None:
         parsed = _parse(value)
         return find_execution_view(parsed, depth + 1) if not isinstance(parsed, str) else None
     if isinstance(value, dict):
-        if (value.get("isError") is True or value.get("ok") is False or value.get("error")
-                or ("code" in value and value["code"] != 200)):
+        if failed_envelope(value):
             return None
         if isinstance(value.get("workflow_id"), str) and isinstance(value.get("next_action"), dict) and "case_order" in value:
             return value
@@ -343,30 +406,58 @@ def external_block(raw: dict) -> bool:
                 or raw.get("blocked") is True and (not isinstance(reason, str) or reason not in RECOVERY_REASONS))
 
 
+@session_locked
 def record_execution_view(session_id: str, query: dict, view: dict) -> None:
+    ledger = read_ledger(session_id)
+    marker = read_json(marker_path(session_id))
+    if (not marker_active(session_id) or ledger.get("awaiting_classification")
+            or not marker.get("workflow_id") or marker["workflow_id"] != view["workflow_id"]):
+        return
     action = view["next_action"]
+    execution_state = view.get("execution_state", ledger.get("execution_state"))
+    execution_state = execution_state if isinstance(execution_state, dict) else {}
+    combined = {**execution_state, **view, **action}
+    for field in ("unresolved_writes", "unknown_writes", "active_attempts"):
+        if field in combined and not execution_state.get("complete", False):
+            # Partial previews cannot discard an identity omitted by pagination.
+            values = ledger.get(field, []) + combined[field] if isinstance(combined[field], list) and isinstance(ledger.get(field, []), list) else combined[field]
+            if isinstance(values, list):
+                combined[field] = list({json.dumps(item, sort_keys=True): item for item in values}.values())
+    safety = {k: combined.get(k, ledger.get(k)) for k in ("unresolved_writes", "unknown_writes", "external_blocked")}
+    safety["external_blocked"] = combined.get("external_blocked", False)
     unit = str(action.get("case_id") or "")[:128]
     reason = str(action.get("reason_code") or "")[:128]
     pending = action.get("action") in {"run_formal", "run_full_manifest", "wait_formal", "review_formal",
-                                       "writeback", "reconcile_writeback"}
+                                       "writeback", "reconcile_writeback", "report"}
     required_action = action.get("required_action")
     required_action = required_action if isinstance(required_action, dict) else {}
-    recovery = recoverable_action({**view, **action}) if action.get("action") == "blocked" else ""
-    external = external_block({**view, **action, "blocked": action.get("action") == "blocked"})
+    recovery = recoverable_action({**combined, **safety}) if action.get("action") == "blocked" else ""
+    external = external_block({**combined, **safety, "blocked": action.get("action") == "blocked"})
+    external = external or bool(execution_state.get("unresolved_write_count"))
     waiting = action.get("action") == "wait_formal"
-    ledger = read_ledger(session_id)
     prior_rerun = ledger.get("rerun_recovery_context", {})
     previous_query = prior_rerun.get("execution_query") or ledger.get("execution_query", {})
     same_rerun = (ledger.get("workflow_id") == view["workflow_id"] and bool(query.get("rerun_request_id"))
                   and query.get("rerun_request_id") == previous_query.get("rerun_request_id")
                   and query.get("rerun_case_ids") == previous_query.get("rerun_case_ids"))
-    task_id = action.get("task_id") or ((prior_rerun.get("task_id") or ledger.get("execution_task_id", "")) if same_rerun else "")
-    client_request_id = action.get("client_request_id") or ((prior_rerun.get("client_request_id") or ledger.get("execution_client_request_id", "")) if same_rerun else "")
+    identities = combined.get("unresolved_writes", []) or combined.get("active_attempts", [])
+    tasks = {item.get("task_id") for item in identities if isinstance(item, dict) and item.get("task_id")} if isinstance(identities, list) else set()
+    same_workflow = ledger.get("workflow_id") == view["workflow_id"]
+    retained_task = prior_rerun.get("task_id") if same_rerun else ""
+    retained_request = prior_rerun.get("client_request_id") if same_rerun else ""
+    new_rerun = bool(query.get("rerun_request_id") and query["rerun_request_id"] != previous_query.get("rerun_request_id"))
+    if same_workflow and not new_rerun:
+        retained_task = retained_task or ledger.get("execution_task_id", "")
+        retained_request = retained_request or ledger.get("execution_client_request_id", "")
+    task_id = action.get("task_id") or (next(iter(tasks)) if len(tasks) == 1 else "") or retained_task
+    client_request_id = action.get("client_request_id") or retained_request
     checkpoint = [view["workflow_id"], query.get("case_order", "locked"),
                   action.get("action"), unit, reason, task_id, action.get("revision"), recovery,
                   query.get("rerun_case_ids"), query.get("rerun_request_id"), client_request_id,
-                  required_action.get("arguments")]
+                  required_action.get("arguments"), execution_state, view.get("revision")]
     token = hashlib.sha256(json.dumps(checkpoint, ensure_ascii=False).encode()).hexdigest()
+    delivered_query = (action.get("action") == "report" and ledger.get("query_delivery_confirmed")
+                       and ledger.get("checkpoint_report", {}).get("state_token") == token)
     no_progress_reads = (int(ledger.get("recovery_no_progress_reads") or 0) + 1
                          if recovery and ledger.get("state_token") == token else 0)
     args = {k: v[:128] for k, v in query.items()
@@ -377,20 +468,22 @@ def record_execution_view(session_id: str, query: dict, view: dict) -> None:
             and isinstance(rerun_request, str) and rerun_request):
         args.update(rerun_case_ids=list(rerun_ids), rerun_request_id=rerun_request)
     envelope = {"workflow_id": view["workflow_id"], "state_token": token,
-        "required": pending or bool(recovery), "blocked": action.get("action") == "blocked" and not recovery,
+        "required": (pending and not delivered_query) or bool(recovery), "blocked": action.get("action") == "blocked" and not recovery,
         "paused": False, "terminal": False, "recovery_action": recovery, "external_blocked": external,
+        "report_pending": action.get("action") == "report" and not delivered_query, "query_complete": action.get("action") == "report",
+        "query_delivery_confirmed": bool(delivered_query), "execution_state": execution_state,
         "recovery_no_progress_reads": no_progress_reads,
         "next_action": f"{recovery or action.get('action', '')}: {unit}", "next_units": [unit] if unit else [],
         "reason": reason, "execution_query": args, "execution_checkpoint": True,
         "execution_action": action.get("action", ""), "execution_task_id": task_id,
+        "execution_revision": action.get("revision") or (ledger.get("execution_revision", "") if same_workflow else ""),
         "execution_required_action": required_action,
         "execution_client_request_id": client_request_id,
         "waiting_for_task": waiting, "waiting_task_id": (action.get("task_id") if waiting else
-            read_ledger(session_id).get("waiting_task_id", "") if recovery else ""),
-        "waiting_version": (read_ledger(session_id).get("waiting_version", "")
-                            if recovery or waiting and read_ledger(session_id).get("waiting_task_id") == action.get("task_id") else "")}
-    combined = {**view, **action}
-    envelope.update({k: combined[k] for k in ("unresolved_writes", "unknown_writes") if k in combined})
+            ledger.get("waiting_task_id", "") if recovery else ""),
+        "waiting_version": (ledger.get("waiting_version", "")
+                            if recovery or waiting and ledger.get("waiting_task_id") == action.get("task_id") else "")}
+    envelope.update({k: combined[k] for k in ("unresolved_writes", "unknown_writes", "active_attempts") if k in combined})
     if "rerun_request_id" in args:
         # Recovery identity survives a server-directed change of active query.
         envelope["rerun_recovery_context"] = {"workflow_id": view["workflow_id"], "execution_query": args,
@@ -430,6 +523,7 @@ def normalize_envelope(raw: Any) -> dict | None:
     }
 
 
+@session_locked
 def update_from_response(session_id: str, envelope: dict) -> dict:
     """Persist the latest continuation envelope for one Codex session."""
     ledger = read_ledger(session_id)
@@ -437,9 +531,16 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
     progressed = not ledger or ledger.get("state_token") != token
     active = marker_active(session_id)
     marker = read_json(marker_path(session_id))
-    binding = marker.get("workflow_id") or ledger.get("workflow_id")
-    if binding and binding != envelope["workflow_id"]:
+    binding = marker.get("workflow_id")
+    if not active and ledger and ledger.get("workflow_id") == envelope["workflow_id"]:
+        ledger["awaiting_classification"] = True
+        write_ledger(session_id, ledger)
+    if (not active or ledger.get("awaiting_classification") or not binding
+            or binding != envelope["workflow_id"]):
         return ledger
+    if (ledger.get("report_pending") and "report_pending" not in envelope
+            and not (envelope["terminal"] or envelope["paused"] or envelope["blocked"])):
+        envelope["required"] = True
     ledger.update(envelope)
     ledger["checkpoint_pending"] = False
     ledger["awaiting_classification"] = not active
@@ -451,18 +552,16 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
     # Stop hook can block forever without the task advancing.
     if progressed:
         ledger["stagnant_continuations"] = 0
-        ledger.pop("stop_notice_sent", None)
+        ledger.pop("stop_checkpoint", None)
     else:
         ledger["stagnant_continuations"] = int(ledger.get("stagnant_continuations") or 0)
     write_ledger(session_id, ledger)
-    if envelope["terminal"] or envelope["paused"] or envelope["blocked"]:
-        marker = read_json(marker_path(session_id))
-        if envelope["terminal"] or marker.get("profile") != "execute-only":
-            deactivate(session_id)
-    elif active and envelope["required"]:
-        activate(session_id, envelope["workflow_id"])
-    elif active and marker.get("profile") != "execute-only":
+    if envelope["terminal"]:
+        ledger["report_pending"] = False
+        write_ledger(session_id, ledger)
         deactivate(session_id)
+    elif active:
+        activate(session_id, envelope["workflow_id"])
     return ledger
 
 
@@ -481,6 +580,13 @@ def execution_context(ledger: dict) -> str:
     if isinstance(retained, dict) and retained.get("execution_query") != query:
         request_context += " Original admitted rerun recovery identity=" + json.dumps(retained, ensure_ascii=False) + "."
     action = ledger.get("execution_action")
+    if action == "report":
+        return ("[Mino report pending] The selected query has completed, not the workflow delivery. "
+                "Deliver the evidenced report for ONLY the authorized scope using agent_workflow_report. "
+                "Use final=true only when the whole locked workflow is closed; a subset rerun uses final=false. "
+                "Expose the confirmed report_id and remaining scope, not a future promise. "
+                "Do not dispatch again, expand rerun_case_ids, or drop rerun_request_id to manufacture completion."
+                + request_context)
     if action in {"writeback", "reconcile_writeback"}:
         required = ledger.get("execution_required_action", {})
         tool = "case_sheet_reconcile" if action == "reconcile_writeback" else "case_sheet_writeback"
@@ -535,12 +641,17 @@ def steer_context(ledger: dict) -> str:
         return recovery_context(ledger)
     if read_json(marker_path(ledger.get("session_id", ""))).get("profile") == "execute-only":
         return execution_context(ledger)
+    if ledger.get("report_pending"):
+        return execution_context(ledger)
     return (
         "[Mino test continuation] Continue only while the current request remains bound "
         "to this test task. A new request, pause, cancellation, or task switch takes precedence. "
         f"workflow_id={ledger.get('workflow_id', '')}; "
         f"goal={ledger.get('original_goal', '')}; phase={ledger.get('current_phase', '')}; "
-        f"next_action={ledger.get('next_action', '')}; next_units={ledger.get('next_units', [])}. "
+        f"next_action={ledger.get('next_action', '')}; next_units={ledger.get('next_units', [])}; "
+        "execution_query=" + json.dumps(ledger.get("execution_query", {}), ensure_ascii=False)
+        + "; recovery identities=" + json.dumps({k: ledger.get(k) for k in (
+            "execution_task_id", "execution_client_request_id", "unresolved_writes", "active_attempts")}, ensure_ascii=False) + ". "
         "Use the recorded next action; refresh a bounded workflow section only when it changed or bindings are missing. "
         "Do not recreate the workflow or equate a partial pass with complete coverage."
     )[:1800]
@@ -590,6 +701,119 @@ def budget_note(ledger: dict) -> str:
     return ""
 
 
+def find_report_receipt(value: Any, success: bool = False, depth: int = 0) -> dict | None:
+    if depth > 8:
+        return None
+    if isinstance(value, str):
+        parsed = _parse(value)
+        return find_report_receipt(parsed, success, depth + 1) if not isinstance(parsed, str) else None
+    if isinstance(value, dict):
+        if failed_envelope(value):
+            return None
+        success = success or value.get("ok") is True or value.get("isError") is False or value.get("code") == 200
+        if (success and isinstance(value.get("workflow_id"), str)
+                and isinstance(value.get("report_id"), str) and value["report_id"].strip() and len(value["report_id"]) <= 128
+                and type(value.get("final")) is bool):
+            return value
+        items = [value[k] for k in ("result", "data", "structuredContent", "content", "text") if k in value]
+    elif isinstance(value, list):
+        items = value[:64]
+    else:
+        return None
+    for item in items:
+        found = find_report_receipt(item, success, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+@session_locked
+def record_report_receipt(session_id: str, query: dict, response: Any) -> None:
+    receipt = find_report_receipt(response)
+    ledger = read_ledger(session_id)
+    marker = read_json(marker_path(session_id))
+    if (receipt is None or not marker_active(session_id) or ledger.get("awaiting_classification")
+            or not marker.get("workflow_id") or marker["workflow_id"] != query.get("workflow_id")
+            or receipt["workflow_id"] != marker["workflow_id"] or receipt["final"] != query.get("final", False)):
+        return
+    ledger["checkpoint_report"] = {"report_id": receipt["report_id"], "final": receipt["final"],
+        "workflow_id": receipt["workflow_id"], "execution_query": ledger.get("execution_query", {}),
+        "state_token": ledger.get("state_token", ""), "coverage": receipt.get("coverage")}
+    scope = ledger.get("execution_query", {})
+    if (ledger.get("report_pending") and ledger.get("query_complete") and not receipt["final"]
+            and scope.get("rerun_request_id") and scope.get("rerun_case_ids")):
+        ledger.update(report_pending=False, query_delivery_confirmed=True, required=False)
+    write_ledger(session_id, ledger)
+
+
+def checkpoint_facts(ledger: dict, note: str) -> dict:
+    return {"stop_reason": note, "evidence_status": "not_verified_by_hook",
+            **{key: ledger.get(key) for key in (
+                "agent_task_id", "current_phase", "next_action", "next_units", "reason",
+                "execution_query", "execution_task_id", "execution_client_request_id", "execution_revision", "execution_state",
+                "execution_required_action", "rerun_recovery_context", "client_request_id", "writeback_request_id",
+                "unresolved_writes", "unknown_writes", "active_attempts", "checkpoint_pending", "checkpoint_report")}}
+
+
+def checkpoint_acknowledged(message: Any, checkpoint: dict) -> bool:
+    """Accept an identity-bound visible receipt, never a future-tense promise."""
+    if not isinstance(message, str) or len(message) > MAX_ENVELOPE_CHARS:
+        return False
+    candidates = [message, *re.findall(r"```(?:json)?\s*\n(.*?)\n```", message, re.S)]
+    for text in candidates:
+        value = _parse(text)
+        ack = value.get("mino_checkpoint") if isinstance(value, dict) else None
+        if not isinstance(ack, dict):
+            continue
+        if any(ack.get(k) != checkpoint.get(k) for k in ("checkpoint_id", "workflow_id", "state_token", "facts")):
+            continue
+        if ack.get("final") is not False:
+            continue
+        summary = ack.get("summary")
+        if (isinstance(summary, dict) and all(isinstance(summary.get(k), str) and summary[k].strip()
+                for k in ("actual_execution", "actual_writeback", "remaining", "unblock_condition"))):
+            return True
+    return False
+
+
+@session_locked
+def checkpoint_stop(session_id: str, ledger: dict, note: str, message: Any) -> dict:
+    facts = checkpoint_facts(ledger, note)
+    checkpoint = ledger.get("stop_checkpoint", {})
+    if (checkpoint.get("facts") != facts or checkpoint.get("workflow_id") != ledger.get("workflow_id")
+            or checkpoint.get("state_token") != ledger.get("state_token", "")):
+        checkpoint = {"checkpoint_id": os.urandom(16).hex(), "workflow_id": ledger["workflow_id"],
+                      "state_token": ledger.get("state_token", ""), "facts": facts,
+                      "status": "requested", "corrections": 0}
+    if checkpoint_acknowledged(message, checkpoint):
+        checkpoint.update(status="confirmed", confirmed_at=time.time())
+        ledger["stop_checkpoint"] = checkpoint
+        write_ledger(session_id, ledger)
+        return {}
+    if checkpoint.get("corrections", 0) >= MAX_CHECKPOINT_CORRECTIONS:
+        checkpoint["status"] = "unconfirmed"
+        ledger["stop_checkpoint"] = checkpoint
+        write_ledger(session_id, ledger)
+        return {"systemMessage": "Mino checkpoint receipt remains UNCONFIRMED after bounded corrections. "
+                "Work is unfinished; no delivery/PASS was recorded. Retain workflow_id=" + ledger["workflow_id"]
+                + " for explicit human resume. This is a client guard handoff failure, not test completion. "
+                "Unknown execution/writeback is not verified/confirmed. Retained non-final checkpoint="
+                + json.dumps({k: checkpoint[k] for k in (
+                    "checkpoint_id", "workflow_id", "state_token", "facts", "status")}, ensure_ascii=False)}
+    checkpoint["corrections"] += 1
+    ledger["stop_checkpoint"] = checkpoint
+    write_ledger(session_id, ledger)
+    ack = {k: checkpoint[k] for k in ("checkpoint_id", "workflow_id", "state_token", "facts")}
+    ack.update(final=False, summary={"actual_execution": "", "actual_writeback": "",
+        "remaining": "", "unblock_condition": ""})
+    return {"decision": "block", "reason": note + " Do not promise future execution or claim completion. "
+            "Do not perform more business actions or replay unknown writes. Give a factual non-final checkpoint "
+            "in the user's language, then include this JSON receipt with the exact identity/facts and replace "
+            "the empty summary fields with observed execution/writeback, remaining scope and unblock facts "
+            "(unknown is not verified). This receipt acknowledges "
+            "handoff only, not business evidence or PASS: " + json.dumps({"mino_checkpoint": ack}, ensure_ascii=False)}
+
+
 def stop_allowed(ledger: dict) -> tuple[bool, str]:
     """Return (allow_stop, note)."""
     if ledger.get("awaiting_classification") or not marker_active(ledger.get("session_id", "")):
@@ -604,11 +828,15 @@ def stop_allowed(ledger: dict) -> tuple[bool, str]:
         if int(ledger.get("stagnant_continuations") or 0) >= MAX_STAGNANT_CONTINUATIONS:
             return True, "Mino fresh checkpoint unavailable after bounded recovery; deliver a non-final checkpoint with the concrete capability failure and unblock condition."
         return False, ""
-    if not ledger.get("required"):
+    if ledger.get("terminal"):
         return True, ""
-    if (ledger.get("terminal") or ledger.get("paused") or ledger.get("blocked")
+    if (ledger.get("paused") or ledger.get("blocked")
             or ledger.get("unresolved_writes") or ledger.get("external_blocked") or ledger.get("unknown_writes")):
-        return True, ""
+        return True, "Mino execution paused or externally blocked; preserve original recovery IDs and deliver a factual non-final checkpoint."
+    if ledger.get("query_delivery_confirmed"):
+        return True, "Mino selected query report sealed; deliver its visible non-final checkpoint without closing or expanding the original workflow."
+    if not ledger.get("required") and not ledger.get("report_pending"):
+        return True, "Mino workflow has no actionable continuation but is not delivered; provide a factual non-final capability checkpoint."
     note = budget_note(ledger)
     if note:
         return True, note
@@ -621,6 +849,7 @@ def stop_allowed(ledger: dict) -> tuple[bool, str]:
     return False, ""
 
 
+@session_locked
 def record_continuation(session_id: str) -> dict:
     ledger = read_ledger(session_id)
     ledger["continuations"] = int(ledger.get("continuations") or 0) + 1

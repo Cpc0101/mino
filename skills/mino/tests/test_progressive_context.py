@@ -95,8 +95,8 @@ class ProgressiveContextTests(unittest.TestCase):
             self.assertEqual(self.ledger()['execution_task_id'], 'rerun-task')
             self.assertEqual(self.ledger()['execution_query']['rerun_case_ids'], ['C2', 'C1'])
             self.assertEqual(self.ledger()['execution_query']['rerun_request_id'], 'user-retest-1')
-            self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
-        self.assertFalse(self.ledger()['required'])
+            self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
+        self.assertTrue(self.ledger()['required'])
         self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__agent_workflow_get',
                       tool_input={'workflow_id': 'wf', 'section': 'execution'},
                       tool_response={'ok': True, 'data': {'workflow_id': 'wf', 'case_order': 'locked',
@@ -106,7 +106,7 @@ class ProgressiveContextTests(unittest.TestCase):
         self.assertEqual(retained['execution_query']['rerun_case_ids'], ['C2', 'C1'])
         self.assertEqual(retained['client_request_id'], 'stable-user-retest-1')
         self.assertEqual(retained['task_id'], 'rerun-task')
-        self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
+        self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
 
     def test_rerun_review_response_does_not_activate_inactive_or_expired_marker(self):
         for expired in (False, True):
@@ -159,11 +159,12 @@ class ProgressiveContextTests(unittest.TestCase):
         self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__agent_workflow_get', tool_input=query,
                       tool_response={'ok': True, 'data': {'workflow_id': 'wf', 'case_order': 'source_desc',
                                                        'next_action': {'action': 'report'}}})
-        self.assertFalse(self.ledger()['required'])
+        self.assertTrue(self.ledger()['required'])
+        self.assertTrue(self.ledger()['report_pending'])
         self.assertFalse(self.ledger()['terminal'])
         self.assertEqual(self.ledger()['execution_required_action'], {})
         self.assertEqual(self.ledger()['execution_client_request_id'], 'stable-user-retest-1')
-        self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
+        self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
 
     def test_writeback_query_transitions_do_not_activate_inactive_session(self):
         for expired in (False, True):
@@ -358,7 +359,7 @@ class ProgressiveContextTests(unittest.TestCase):
         self.assertTrue(self.ledger()['external_blocked'])
         self.assertEqual(self.ledger()['unresolved_writes'], ['real-unknown-write'])
         self.assertFalse(self.ledger()['required'])
-        self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
+        self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
 
     def test_detached_expired_and_unbound_reconfigure_cannot_activate(self):
         for condition in ('unbound', 'detached', 'expired'):
@@ -460,7 +461,7 @@ class ProgressiveContextTests(unittest.TestCase):
             ledger = self.ledger()
             ledger.update(tool_calls=0, tool_text_chars=0, budget_started_at=time.time())
             ledger.update(updates)
-            ledger.pop('stop_notice_sent', None)
+            ledger.pop('stop_checkpoint', None)
             self.ledger_path.write_text(json.dumps(ledger))
             self.assertIn('non-final checkpoint', self.run_hook('mino_stop_continue.py')['reason'])
         self.run_hook('mino_user_prompt_submit.py', prompt='修复技能源码，不跑QA')
@@ -469,11 +470,11 @@ class ProgressiveContextTests(unittest.TestCase):
         guard.set_session(self.hooks, 'fixture', True)
         self.recovery_preview(unresolved_writes=['real-unknown-write'])
         self.assertTrue(self.ledger()['blocked'])
-        self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
+        self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
         for reason in ('account_choice_required', 'auth_required'):
             self.recovery_preview(reason)
             self.assertTrue(self.ledger()['blocked'])
-            self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
+            self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
         self.recovery_preview()
         marker_path = self.source / 'mino-test-sessions' / self.ledger_path.name
         marker = self.marker()
@@ -506,7 +507,7 @@ class ProgressiveContextTests(unittest.TestCase):
                       tool_response={'continuation': {**envelope, 'state_token': 'unknown',
                                                      'unresolved_writes': ['real-write']}})
         self.assertTrue(self.ledger()['blocked'])
-        self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
+        self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
 
     def test_budget_survives_progress_and_blocks_more_discovery(self):
         self.execution()
@@ -552,7 +553,7 @@ class ProgressiveContextTests(unittest.TestCase):
                                ({'tool_calls': 0, 'budget_started_at': 1}, 'time budget')]:
             ledger = self.ledger()
             ledger.update(updates)
-            ledger.pop('stop_notice_sent', None)
+            ledger.pop('stop_checkpoint', None)
             self.ledger_path.write_text(json.dumps(ledger))
             self.assertIn(label, self.run_hook('mino_stop_continue.py')['reason'])
             denied = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__case_run', tool_input={})

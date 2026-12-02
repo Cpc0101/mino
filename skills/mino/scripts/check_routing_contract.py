@@ -33,7 +33,7 @@ def main() -> int:
 
         ui = {"session_id": "qa/session", "tool_name": "mcp__cua_repl__js", "tool_input": {"code": "await cua.getState()"}}
         assert not denied(ui)
-        set_session(hooks, "qa/session", True)
+        set_session(hooks, "qa/session", True, profile="testing", workflow_id="wf")
         assert denied(ui)
         assert not denied({**ui, "session_id": "other"})
         assert not denied({**ui, "session_id": ""})
@@ -76,7 +76,7 @@ def main() -> int:
         ]:
             assert not denied({**ui, "tool_name": tool, "tool_input": tool_input}), tool
         assert not denied({**ui, "session_id": "qa/ordinary", "tool_name": "mcp__mino__case_source_read"})
-        assert set_session(hooks, "qa/ordinary", True)["profile"] == "testing"
+        assert set_session(hooks, "qa/ordinary", True, profile="testing", workflow_id="wf-ordinary")["profile"] == "testing"
         assert not denied({**ui, "session_id": "qa/ordinary", "tool_name": "mcp__mino__case_source_read"})
         assert not denied({**ui, "session_id": "qa/ordinary", "tool_name": "mcp__mino__agent_workflow_init"})
         checks += 10

@@ -18,6 +18,11 @@ def main() -> int:
     session_id = payload.get("session_id")
     if state.session_key(session_id) is None:
         return 0
+    with state.session_transaction(session_id):
+        return handle(payload, session_id)
+
+
+def handle(payload: dict, session_id: str) -> int:
     payload = state.effective_tool(payload)
     tool_name = str(payload.get("tool_name") or "")
     if not tool_name.startswith("mcp__mino__"):
@@ -34,12 +39,13 @@ def main() -> int:
             state.record_task_view(session_id, view)
 
     if (tool_name == "mcp__mino__agent_workflow_get" and isinstance(tool_input, dict)
-            and tool_input.get("section") in {"execution", "work_package"}
-            and state.read_json(state.marker_path(session_id)).get("profile") == "execute-only"):
+            and tool_input.get("section") in {"execution", "work_package"}):
         view = state.find_execution_view(payload.get("tool_response"))
         if view is not None and view.get("workflow_id") == tool_input.get("workflow_id"):
             state.record_execution_view(session_id, tool_input, view)
             return 0
+    if tool_name == "mcp__mino__agent_workflow_report" and isinstance(tool_input, dict):
+        state.record_report_receipt(session_id, tool_input, payload.get("tool_response"))
     envelope = state.normalize_envelope(state.find_continuation(payload.get("tool_response")))
     if envelope is None:
         return 0

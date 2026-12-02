@@ -19,7 +19,7 @@ description: 仅为明确 Mino 业务 QA 请求路由用例分析、脚本编写
 
 hooks 已安装不等于当前测试轮次已激活。UserPromptSubmit 为全新未激活轮次也提供真实客户端 session_id，但不启动 QA。明确当前请求为测试并核验 workflow 后，执行 `install_codex_guard.py --activate-session <真实session-id> --workflow-id <核验workflow-id> --profile testing|execute-only`，已知原业务 task 时同时传 --task-id；确认返回的会话与 profile，不编造 ID、不把只读 MCP 响应当作激活。同任务续跑恢复原绑定/profile 后取有界 execution/work_package 检查点，不重复预检或初始化。无法取得真实 ID 或核验 hooks 运行时，如实说明拦截未验证，仍遵守执行契约。
 
-“我会继续/检查/执行”只能作为过程说明，不能作为未完成任务的最终回复。有可执行待办就执行下一步；真实阻塞或预算退出必须给有证据的**非最终检查点**：实际执行及回写结果、剩余工作、具体停止原因、原恢复 ID 与解阻条件。无证据就是未验证。Stop hook 有界要求一次检查点，不放行未来承诺，也不无限续接。
+“我会继续/检查/执行”只能作为过程说明，不能作为未完成任务的最终回复。有可执行待办就执行下一步；真实阻塞或预算退出必须给有证据的**非最终检查点**：实际执行及回写结果、剩余工作、具体停止原因、原恢复 ID 与解阻条件。无证据就是未验证。Stop hook 要求身份/事实绑定的可见 `mino_checkpoint` 回执；发出提示不等于确认。按返回的精确回执结构填写事实摘要。两次纠正仍未确认则明确保留 `unconfirmed` 交接失败，不标交付/PASS、不继续业务动作，也不无限循环。
 
 ## 按需读取
 

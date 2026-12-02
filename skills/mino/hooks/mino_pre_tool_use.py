@@ -159,6 +159,14 @@ def main() -> int:
         payload = {}
     if not isinstance(payload, dict):
         return 0
+    session_id = payload.get("session_id")
+    if continuation.session_key(session_id) is None:
+        return 0
+    with continuation.session_transaction(session_id):
+        return handle(payload)
+
+
+def handle(payload: dict) -> int:
     payload = continuation.effective_tool(payload)
     state = session_state(payload)
     if state is None:
@@ -169,7 +177,14 @@ def main() -> int:
                               "mcp__mino__agent_task_reconfigure", "mcp__mino__agent_task_unlink"}
     if tool_name == "mcp__mino__agent_workflow_report":
         reporting = isinstance(payload.get("tool_input"), dict) and payload["tool_input"].get("final") is False
-    blocked_budget = bool(budget) and not reporting
+    ledger = continuation.read_ledger(payload.get("session_id"))
+    checkpoint_open = ledger.get("stop_checkpoint", {}).get("status") in {"requested", "unconfirmed", "confirmed"}
+    hard_blocked = bool(ledger.get("blocked") or ledger.get("paused") or ledger.get("external_blocked")
+                        or ledger.get("unresolved_writes") or ledger.get("unknown_writes"))
+    read_only_recovery = tool_name in {"mcp__mino__agent_workflow_get", "mcp__mino__task_get",
+        "mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__case_sheet_reconcile"}
+    blocked_budget = ((bool(budget or checkpoint_open) and not reporting)
+                      or (hard_blocked and not (reporting or read_only_recovery)))
     blocked_ui = tool_name.startswith(BLOCKED_PREFIXES) or tool_name in BLOCKED_EXACT
     blocked_browser = tool_name.startswith(NODE_REPL_PREFIX) and browser_automation(payload)
     blocked_environment = local_nexus_discovery(payload)
@@ -184,7 +199,7 @@ def main() -> int:
             "Call agent_guide and use Scout; deactivate this session guard when the user switches to a non-testing task."
         )
         if blocked_budget:
-            reason = budget + " Preserve original task/workflow IDs and deliver agent_workflow_report(final=false); do not mark completed. Explicit human resume resets the turn budget."
+            reason = (budget or "Mino blocked/non-final checkpoint handoff; no new business actions.") + " Preserve original task/workflow IDs and deliver agent_workflow_report(final=false); do not mark completed. Explicit human resume resets the turn budget."
         if blocked_discovery:
             reason = (
                 "Mino source/tool discovery budget exhausted. Use the existing execution checkpoint or "

@@ -19,6 +19,11 @@ def main() -> int:
     session_id = payload.get("session_id")
     if state.session_key(session_id) is None:
         return 0
+    with state.session_transaction(session_id):
+        return handle(payload, session_id)
+
+
+def handle(payload: dict, session_id: str) -> int:
     ledger = state.read_ledger(session_id)
     identity = (
         "[Mino turn identity] Real client session_id=" + json.dumps(session_id, ensure_ascii=False)

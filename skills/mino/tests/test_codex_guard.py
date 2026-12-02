@@ -59,7 +59,12 @@ class CodexGuardTests(unittest.TestCase):
         return {"content": [{"type": "text", "text": json.dumps({"summary": {"continuation": envelope}})}]}
 
     def post(self, envelope: dict, session: str = "fixture-qa") -> subprocess.CompletedProcess:
-        guard.set_session(self.hooks, session, True)
+        key = hashlib.sha256(session.encode()).hexdigest()
+        path = self.hooks.parent / "hooks" / "mino-test-runs" / f"{key}.json"
+        if path.exists() and json.loads(path.read_text()).get("suspended_profile"):
+            guard.set_session(self.hooks, session, True)
+        else:
+            guard.set_session(self.hooks, session, True, profile="testing", workflow_id=envelope["workflow_id"])
         return self.run_hook("mino_post_tool_use.py", {
             "session_id": session,
             "tool_name": "mcp__mino__agent_workflow_get",
@@ -80,7 +85,7 @@ class CodexGuardTests(unittest.TestCase):
         self.assertIn("CURRENT user request", context)
         self.assertEqual(self.stop(session="real-client-session").stdout, "")
         self.assertFalse((self.hooks.parent / "hooks" / "mino-test-sessions").exists())
-        self.assertFalse((self.hooks.parent / "hooks" / "mino-test-runs").exists())
+        self.assertFalse(list((self.hooks.parent / "hooks" / "mino-test-runs").glob("*.json")))
 
     def test_explicit_binding_requires_fresh_checkpoint_before_stop(self) -> None:
         guard._apply(self.hooks)
@@ -123,7 +128,7 @@ class CodexGuardTests(unittest.TestCase):
         checkpoint = json.loads(self.stop().stdout)
         self.assertEqual(checkpoint["decision"], "block")
         self.assertIn("non-final checkpoint", checkpoint["reason"])
-        self.assertEqual(self.stop().stdout, "")
+        self.assertEqual(self.ack_stop().stdout, "")
         self.assertTrue(self.ledger()["checkpoint_pending"])
 
     def test_budget_stop_requires_checkpoint_instead_of_future_promise(self) -> None:
@@ -138,12 +143,12 @@ class CodexGuardTests(unittest.TestCase):
         self.assertEqual(first["decision"], "block")
         self.assertIn("non-final checkpoint", first["reason"])
         self.assertIn("Do not promise", first["reason"])
-        self.assertEqual(self.stop().stdout, "")
+        self.assertEqual(self.ack_stop().stdout, "")
         self.assertTrue(self.ledger()["required"])
 
     def test_execute_only_profile_survives_continuation_and_blocked_checkpoint(self) -> None:
         guard._apply(self.hooks)
-        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only")
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only", workflow_id="wf-1")
         self.post(self.continuation())
         original = {"session_id": "fixture-qa", "tool_name": "mcp__mino__agent_workflow_init"}
         self.assertIn("deny", self.run_hook("mino_pre_tool_use.py", original).stdout)
@@ -167,7 +172,7 @@ class CodexGuardTests(unittest.TestCase):
 
     def test_execute_only_bounds_discovery_but_not_execution_checkpoints(self) -> None:
         guard._apply(self.hooks)
-        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only")
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only", workflow_id="wf-1")
         base = {"session_id": "fixture-qa", "tool_name": "mcp__mino__cli_query"}
         for cmd in (["help"], ["schema", "sheets.cells-get"], ["sheets", "--help"]):
             self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
@@ -215,7 +220,7 @@ class CodexGuardTests(unittest.TestCase):
     def test_guard_script_denies_ui_tools(self) -> None:
         guard._apply(self.hooks)
         script = guard.default_script_path(self.hooks)
-        guard.set_session(self.hooks, "fixture-qa", True)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-1")
 
         for tool_name in (
             "mcp__cua_repl__js",
@@ -236,7 +241,7 @@ class CodexGuardTests(unittest.TestCase):
     def test_guard_script_denies_browser_automation_inside_node_repl(self) -> None:
         guard._apply(self.hooks)
         script = guard.default_script_path(self.hooks)
-        guard.set_session(self.hooks, "fixture-qa", True)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-1")
 
         result = subprocess.run(
             [sys.executable, str(script)],
@@ -257,7 +262,7 @@ class CodexGuardTests(unittest.TestCase):
 
     def test_guard_script_allows_ordinary_node_repl(self) -> None:
         guard._apply(self.hooks)
-        guard.set_session(self.hooks, "fixture-qa", True)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-1")
         result = subprocess.run(
             [sys.executable, str(guard.default_script_path(self.hooks))],
             input=json.dumps({
@@ -420,11 +425,11 @@ class CodexGuardTests(unittest.TestCase):
         self.assertEqual(allowed.returncode, 0)
         self.assertEqual(json.loads(allowed.stdout)["decision"], "block")
 
-        again = self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa", "stop_hook_active": True})
+        again = self.ack_stop()
         self.assertEqual(again.returncode, 0)
         self.assertEqual(again.stdout, "", "limit notice must not repeat every stop")
 
-    def test_stop_allows_terminal_paused_and_blocked(self) -> None:
+    def test_terminal_stops_but_paused_and_blocked_require_checkpoint(self) -> None:
         guard._apply(self.hooks)
         cases = [
             {"terminal": True, "required": False, "delivery_status": "delivered"},
@@ -436,7 +441,11 @@ class CodexGuardTests(unittest.TestCase):
             self.post(self.continuation(**overrides), session=session)
             result = self.run_hook("mino_stop_continue.py", {"session_id": session, "stop_hook_active": False})
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, "", overrides)
+            if overrides.get("terminal"):
+                self.assertEqual(result.stdout, "", overrides)
+            else:
+                self.assertEqual(json.loads(result.stdout)["decision"], "block")
+                self.assertEqual(self.ack_stop(session=session).stdout, "")
 
     def test_stop_allows_without_ledger(self) -> None:
         guard._apply(self.hooks)
@@ -502,6 +511,15 @@ class CodexGuardTests(unittest.TestCase):
     def stop(self, session: str = "fixture-qa") -> subprocess.CompletedProcess:
         return self.run_hook("mino_stop_continue.py", {"session_id": session})
 
+    def ack_stop(self, session: str = "fixture-qa") -> subprocess.CompletedProcess:
+        checkpoint = self.ledger(session)["stop_checkpoint"]
+        ack = {k: checkpoint[k] for k in ("checkpoint_id", "workflow_id", "state_token", "facts")}
+        ack.update(final=False, summary={"actual_execution": "No new verified execution",
+            "actual_writeback": "No new confirmed writeback", "remaining": "Original scope remains open",
+            "unblock_condition": "Recover the recorded capability and explicitly resume"})
+        return self.run_hook("mino_stop_continue.py", {"session_id": session,
+            "last_assistant_message": json.dumps({"mino_checkpoint": ack})})
+
     def passive_post(self, envelope: dict) -> subprocess.CompletedProcess:
         return self.run_hook("mino_post_tool_use.py", {
             "session_id": "fixture-qa", "tool_name": "mcp__mino__agent_workflow_get",
@@ -542,7 +560,8 @@ class CodexGuardTests(unittest.TestCase):
     def test_read_only_diagnostics_never_activate_testing(self) -> None:
         guard._apply(self.hooks)
         self.passive_post(self.continuation())
-        self.assertTrue(self.ledger()["awaiting_classification"])
+        key = hashlib.sha256(b"fixture-qa").hexdigest()
+        self.assertFalse((self.hooks.parent / "hooks" / "mino-test-runs" / f"{key}.json").exists())
         self.assertEqual(self.stop().stdout, "")
         self.assertIn("Mino turn identity", self.prompt("Develop the product").stdout)
         self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
@@ -558,7 +577,7 @@ class CodexGuardTests(unittest.TestCase):
 
     def test_explicit_resume_restores_execute_only_bindings(self) -> None:
         guard._apply(self.hooks)
-        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only")
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only", workflow_id="wf-1")
         self.post(self.continuation())
         ledger = self.ledger()
         ledger.update(execution_checkpoint=True, execution_query={"case_order": "source_desc"})
