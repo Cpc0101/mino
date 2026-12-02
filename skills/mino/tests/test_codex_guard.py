@@ -71,6 +71,76 @@ class CodexGuardTests(unittest.TestCase):
         path = Path(self.temp.name) / "codex" / "hooks" / "mino-test-runs" / f"{key}.json"
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def test_fresh_prompt_exposes_real_session_without_activating(self) -> None:
+        guard._apply(self.hooks)
+        result = self.prompt("Run the manual cases", session="real-client-session")
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("real-client-session", context)
+        self.assertIn("--activate-session", context)
+        self.assertIn("CURRENT user request", context)
+        self.assertEqual(self.stop(session="real-client-session").stdout, "")
+        self.assertFalse((self.hooks.parent / "hooks" / "mino-test-sessions").exists())
+        self.assertFalse((self.hooks.parent / "hooks" / "mino-test-runs").exists())
+
+    def test_explicit_binding_requires_fresh_checkpoint_before_stop(self) -> None:
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-1")
+        decision = json.loads(self.stop().stdout)
+        self.assertEqual(decision["decision"], "block")
+        self.assertIn("checkpoint", decision["reason"])
+        self.assertIn("wf-1", decision["reason"])
+        self.post(self.continuation(terminal=True, required=False, delivery_status="delivered"))
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_unrelated_response_cannot_clear_initial_checkpoint(self) -> None:
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-1")
+        self.passive_post(self.continuation(workflow_id="other", terminal=True, required=False))
+        self.assertTrue(self.ledger()["checkpoint_pending"])
+        self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+        self.prompt("Deploy product, do not run tests")
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_failed_response_cannot_clear_initial_checkpoint(self) -> None:
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-1")
+        for failure in ({"isError": True}, {"ok": False}, {"code": 500}):
+            with self.subTest(failure=failure):
+                response = {**failure, "data": {"continuation": self.continuation(
+                    required=False, terminal=True, delivery_status="delivered")}}
+                self.run_hook("mino_post_tool_use.py", {
+                    "session_id": "fixture-qa", "tool_name": "mcp__mino__agent_workflow_get",
+                    "tool_input": {"workflow_id": "wf-1"}, "tool_response": response})
+                self.assertTrue(self.ledger()["checkpoint_pending"])
+                self.assertFalse(self.ledger().get("terminal", False))
+        self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+
+    def test_initial_checkpoint_recovery_has_bounded_exit(self) -> None:
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-1")
+        for _ in range(2):
+            self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+        checkpoint = json.loads(self.stop().stdout)
+        self.assertEqual(checkpoint["decision"], "block")
+        self.assertIn("non-final checkpoint", checkpoint["reason"])
+        self.assertEqual(self.stop().stdout, "")
+        self.assertTrue(self.ledger()["checkpoint_pending"])
+
+    def test_budget_stop_requires_checkpoint_instead_of_future_promise(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation())
+        key = hashlib.sha256(b"fixture-qa").hexdigest()
+        path = self.hooks.parent / "hooks" / "mino-test-runs" / f"{key}.json"
+        ledger = self.ledger()
+        ledger["tool_calls"] = 200
+        path.write_text(json.dumps(ledger))
+        first = json.loads(self.stop().stdout)
+        self.assertEqual(first["decision"], "block")
+        self.assertIn("non-final checkpoint", first["reason"])
+        self.assertIn("Do not promise", first["reason"])
+        self.assertEqual(self.stop().stdout, "")
+        self.assertTrue(self.ledger()["required"])
+
     def test_execute_only_profile_survives_continuation_and_blocked_checkpoint(self) -> None:
         guard._apply(self.hooks)
         guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only")
@@ -282,10 +352,10 @@ class CodexGuardTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self.ledger()
 
-    def test_user_prompt_submit_injects_only_when_active(self) -> None:
+    def test_user_prompt_submit_exposes_identity_and_detaches_when_active(self) -> None:
         guard._apply(self.hooks)
         silent = self.run_hook("mino_user_prompt_submit.py", {"session_id": "fixture-qa", "prompt": "可以测试了"})
-        self.assertEqual(silent.stdout, "")
+        self.assertIn("fixture-qa", json.loads(silent.stdout)["hookSpecificOutput"]["additionalContext"])
 
         self.post(self.continuation())
         active = self.run_hook("mino_user_prompt_submit.py", {"session_id": "fixture-qa", "prompt": "可以测试了"})
@@ -348,7 +418,7 @@ class CodexGuardTests(unittest.TestCase):
 
         allowed = self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa", "stop_hook_active": True})
         self.assertEqual(allowed.returncode, 0)
-        self.assertIn("systemMessage", json.loads(allowed.stdout))
+        self.assertEqual(json.loads(allowed.stdout)["decision"], "block")
 
         again = self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa", "stop_hook_active": True})
         self.assertEqual(again.returncode, 0)
@@ -391,7 +461,7 @@ class CodexGuardTests(unittest.TestCase):
 
         allowed = self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa", "stop_hook_active": False})
         self.assertEqual(allowed.returncode, 0)
-        self.assertIn("systemMessage", json.loads(allowed.stdout))
+        self.assertEqual(json.loads(allowed.stdout)["decision"], "block")
 
     def test_changed_state_token_resets_stagnation(self) -> None:
         guard._apply(self.hooks)
@@ -415,12 +485,12 @@ class CodexGuardTests(unittest.TestCase):
         result = self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa", "stop_hook_active": False})
 
         self.assertEqual(result.returncode, 0)
-        self.assertIn("systemMessage", json.loads(result.stdout))
+        self.assertEqual(json.loads(result.stdout)["decision"], "block")
         self.assertEqual(guard_max, 32)
 
     def test_all_hooks_are_silent_without_state(self) -> None:
         guard._apply(self.hooks)
-        for name in ("mino_post_tool_use.py", "mino_user_prompt_submit.py", "mino_stop_continue.py"):
+        for name in ("mino_post_tool_use.py", "mino_stop_continue.py"):
             result = self.run_hook(name, {"session_id": "fixture-qa"})
             self.assertEqual(result.returncode, 0, name)
             self.assertEqual(result.stdout, "", name)
@@ -458,7 +528,7 @@ class CodexGuardTests(unittest.TestCase):
                 self.assertEqual(self.stop().stdout, "")
                 self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
                     "session_id": "fixture-qa", "tool_name": "mcp__cua_repl__js"}).stdout, "")
-                self.assertEqual(self.prompt("Now build the product").stdout, "")
+                self.assertIn("Mino turn identity", self.prompt("Now build the product").stdout)
 
     def test_explicit_deactivation_overrides_required_ledger(self) -> None:
         guard._apply(self.hooks)
@@ -467,14 +537,14 @@ class CodexGuardTests(unittest.TestCase):
         self.assertTrue(self.ledger()["required"])
         self.assertTrue(self.ledger()["awaiting_classification"])
         self.assertEqual(self.stop().stdout, "")
-        self.assertEqual(self.prompt("Build the product").stdout, "")
+        self.assertIn("Mino turn identity", self.prompt("Build the product").stdout)
 
     def test_read_only_diagnostics_never_activate_testing(self) -> None:
         guard._apply(self.hooks)
         self.passive_post(self.continuation())
         self.assertTrue(self.ledger()["awaiting_classification"])
         self.assertEqual(self.stop().stdout, "")
-        self.assertEqual(self.prompt("Develop the product").stdout, "")
+        self.assertIn("Mino turn identity", self.prompt("Develop the product").stdout)
         self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
             "session_id": "fixture-qa", "tool_name": "mcp__cua_repl__js"}).stdout, "")
 

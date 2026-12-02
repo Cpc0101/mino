@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 
 import mino_continuation as state
@@ -19,7 +20,20 @@ def main() -> int:
     if state.session_key(session_id) is None:
         return 0
     ledger = state.read_ledger(session_id)
+    identity = (
+        "[Mino turn identity] Real client session_id=" + json.dumps(session_id, ensure_ascii=False)
+        + ". Classify the CURRENT user request; this identity does not activate business testing. "
+        "Only for explicit QA, once the workflow binding is verified and before substantive execution, use "
+        "install_codex_guard.py --activate-session " + shlex.quote(session_id)
+        + " with the verified --workflow-id and explicit --profile testing or execute-only. "
+        "For a confirmed same-task resume retain its saved profile, source, ordering and recovery IDs; "
+        "do not reinitialize. Never activate on product development, diagnostics, deployment or a task switch. "
+        "Installation status is not proof this turn is bound. Do not end unfinished QA with a future promise; "
+        "execute the concrete next step or deliver an evidenced non-final blocker/checkpoint in the user's language."
+    )
     if not state.marker_active(session_id) and (not ledger.get("required") or ledger.get("awaiting_classification")):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                         "additionalContext": identity}}, ensure_ascii=False))
         return 0
     marker = state.read_json(state.marker_path(session_id))
     state.deactivate(session_id)
@@ -61,7 +75,7 @@ def main() -> int:
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit",
-            "additionalContext": context,
+            "additionalContext": identity + "\n" + context,
         }
     }, ensure_ascii=False))
     return 0

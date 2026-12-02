@@ -197,8 +197,8 @@ class ProgressiveContextTests(unittest.TestCase):
                     self.rerun_execution(action)
                     self.assertEqual(self.ledger()['state_token'], token)
                 stop = self.run_hook('mino_stop_continue.py')
-                self.assertNotIn('decision', stop)
-                self.assertIn('non-final checkpoint', stop['systemMessage'])
+                self.assertEqual(stop['decision'], 'block')
+                self.assertIn('non-final checkpoint', stop['reason'])
                 self.assertEqual(self.ledger()['execution_client_request_id'], 'stable-user-retest-1')
                 self.assertTrue(self.ledger()['required'])
                 self.assertFalse(self.ledger()['terminal'])
@@ -381,7 +381,13 @@ class ProgressiveContextTests(unittest.TestCase):
                 self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__agent_task_reconfigure',
                               tool_input=self.correction(), tool_response={'ok': True, 'data': self.corrected_view()})
                 self.assertEqual(marker_path.read_text() if marker_path.exists() else None, before)
-                self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
+                stop = self.run_hook('mino_stop_continue.py')
+                if condition == 'unbound':
+                    self.assertEqual(stop['decision'], 'block')
+                    self.assertIn('fresh checkpoint', stop['reason'])
+                    self.assertEqual(self.marker()['profile'], 'execute-only')
+                else:
+                    self.assertEqual(stop, {})
 
     def test_explicit_verified_workflow_rebinding_archives_old_unknown_writes(self):
         guard.set_session(self.hooks, 'fixture', True, task_id='board')
@@ -444,7 +450,7 @@ class ProgressiveContextTests(unittest.TestCase):
                     self.assertNotIn('Read agent_workflow_get', stop['reason'])
                     self.recovery_preview(reason, action)
                 self.assertEqual(self.ledger()['stagnant_continuations'], 2)
-                self.assertIn('non-final checkpoint', self.run_hook('mino_stop_continue.py')['systemMessage'])
+                self.assertIn('non-final checkpoint', self.run_hook('mino_stop_continue.py')['reason'])
                 self.assertEqual(self.ledger()['client_request_id'], 'unknown-dispatch')
                 self.assertEqual(self.ledger()['writeback_request_id'], 'unknown-write')
 
@@ -456,7 +462,7 @@ class ProgressiveContextTests(unittest.TestCase):
             ledger.update(updates)
             ledger.pop('stop_notice_sent', None)
             self.ledger_path.write_text(json.dumps(ledger))
-            self.assertIn('non-final checkpoint', self.run_hook('mino_stop_continue.py')['systemMessage'])
+            self.assertIn('non-final checkpoint', self.run_hook('mino_stop_continue.py')['reason'])
         self.run_hook('mino_user_prompt_submit.py', prompt='修复技能源码，不跑QA')
         self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
 
@@ -479,7 +485,7 @@ class ProgressiveContextTests(unittest.TestCase):
         for _ in range(3):
             self.recovery_preview()
         self.assertEqual(self.ledger()['recovery_no_progress_reads'], 2)
-        self.assertIn('non-final checkpoint', self.run_hook('mino_stop_continue.py')['systemMessage'])
+        self.assertIn('non-final checkpoint', self.run_hook('mino_stop_continue.py')['reason'])
         self.run_hook('mino_user_prompt_submit.py', prompt='继续原任务')
         guard.set_session(self.hooks, 'fixture', True)
         self.assertEqual(self.ledger()['recovery_no_progress_reads'], 0)
@@ -508,7 +514,7 @@ class ProgressiveContextTests(unittest.TestCase):
         self.execution()
         self.assertGreater(self.ledger()['tool_text_chars'], 250000)
         stop = self.run_hook('mino_stop_continue.py')
-        self.assertIn('context budget', stop['systemMessage'])
+        self.assertIn('context budget', stop['reason'])
         blocked = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__tool_search', tool_input={'query': 'case'})
         self.assertEqual(blocked['hookSpecificOutput']['permissionDecision'], 'deny')
         allowed = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__tool_invoke', tool_input={'name': 'agent_workflow_report', 'arguments': {'final': False}})
@@ -548,7 +554,7 @@ class ProgressiveContextTests(unittest.TestCase):
             ledger.update(updates)
             ledger.pop('stop_notice_sent', None)
             self.ledger_path.write_text(json.dumps(ledger))
-            self.assertIn(label, self.run_hook('mino_stop_continue.py')['systemMessage'])
+            self.assertIn(label, self.run_hook('mino_stop_continue.py')['reason'])
             denied = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__case_run', tool_input={})
             self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
             final = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__agent_workflow_report', tool_input={'final': True})

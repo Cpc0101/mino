@@ -26,7 +26,19 @@ def main() -> int:
         if note and not ledger.get("stop_notice_sent"):
             ledger["stop_notice_sent"] = True
             state.write_ledger(session_id, ledger)
-            print(json.dumps({"systemMessage": note}, ensure_ascii=False))
+            checkpoint = {k: ledger.get(k) for k in (
+                "workflow_id", "agent_task_id", "current_phase", "next_action", "next_units",
+                "execution_task_id", "execution_client_request_id", "reason", "unknown_writes",
+                "unresolved_writes", "checkpoint_pending") if ledger.get(k) is not None}
+            reason = (
+                note + " Do not promise future execution or claim completion. "
+                "Replace the final answer with an evidenced non-final checkpoint in the user's language: "
+                "what actually ran and was written back, what remains unexecuted, the concrete stop reason, "
+                "and original recovery identity/unblock condition. Missing evidence means not verified, not PASS. "
+                "Do not perform more business actions or replay unknown writes to bypass this limit. "
+                "Retained checkpoint=" + json.dumps(checkpoint, ensure_ascii=False)
+            )
+            print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
         return 0
     if not state.marker_active(session_id) and not ledger.get("required"):
         return 0

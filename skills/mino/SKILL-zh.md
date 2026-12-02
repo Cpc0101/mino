@@ -15,6 +15,12 @@ description: 仅为明确 Mino 业务 QA 请求路由用例分析、脚本编写
 
 人工用例完成不等于脚本实现；按明确人工用例完成测试已包含必要补写，除非明确禁止编写或仅跑指定固定脚本/版本，不再问编写授权。缺绑定不证明缺脚本，只恢复原有界 work_package 与授权脚本映射。明确要求复用/执行已实现脚本才用 execute-only；已授权补写则复用锁源/范围走 write-test-cases。人工明确纠正模式必须经审计 agent_task_reconfigure，不新建 task/workflow，也不只改本地 profile；agent_task_unlink 仅清理证实的误关联。按[资产分类与同任务纠正](references/guide-reuse-the-correct-task-phases-zh.md)核验控制面后激活纠正 profile；普通同模式续跑保留原 profile 与全部未知写恢复 ID。
 
+## 执行前绑定当前轮次
+
+hooks 已安装不等于当前测试轮次已激活。UserPromptSubmit 为全新未激活轮次也提供真实客户端 session_id，但不启动 QA。明确当前请求为测试并核验 workflow 后，执行 `install_codex_guard.py --activate-session <真实session-id> --workflow-id <核验workflow-id> --profile testing|execute-only`，已知原业务 task 时同时传 --task-id；确认返回的会话与 profile，不编造 ID、不把只读 MCP 响应当作激活。同任务续跑恢复原绑定/profile 后取有界 execution/work_package 检查点，不重复预检或初始化。无法取得真实 ID 或核验 hooks 运行时，如实说明拦截未验证，仍遵守执行契约。
+
+“我会继续/检查/执行”只能作为过程说明，不能作为未完成任务的最终回复。有可执行待办就执行下一步；真实阻塞或预算退出必须给有证据的**非最终检查点**：实际执行及回写结果、剩余工作、具体停止原因、原恢复 ID 与解阻条件。无证据就是未验证。Stop hook 有界要求一次检查点，不放行未来承诺，也不无限续接。
+
 ## 按需读取
 
 1. 新会话首次明确 QA 读[启动预检](references/guide-first-mino-workflow-in-a-new-session-zh.md)，只读检查一次。安装/更新技能、Scout、路由及 hooks 先说明影响并获明确确认；unknown 不是最新。

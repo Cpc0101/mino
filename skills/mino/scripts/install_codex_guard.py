@@ -355,7 +355,8 @@ def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = 
             payload["workflow_id"] = binding
         if new_binding or not was_active or ledger.get("awaiting_classification"):
             ledger.update(continuations=0, stagnant_continuations=0, tool_calls=0,
-                          tool_text_chars=0, recovery_no_progress_reads=0, budget_started_at=time.time())
+                          tool_text_chars=0, recovery_no_progress_reads=0, budget_started_at=time.time(),
+                          checkpoint_pending=bool(binding))
             ledger.pop("stop_notice_sent", None)
             (ledger_path.parent / f"{ledger_path.stem}.discovery.json").unlink(missing_ok=True)
         ledger["awaiting_classification"] = False

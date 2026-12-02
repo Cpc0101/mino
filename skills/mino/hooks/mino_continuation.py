@@ -281,6 +281,9 @@ def find_continuation(value: Any, depth: int = 0) -> dict | None:
     if isinstance(value, str):
         return find_continuation(_parse(value), depth + 1)
     if isinstance(value, dict):
+        if (value.get("isError") is True or value.get("ok") is False or value.get("error")
+                or ("code" in value and value["code"] != 200)):
+            return None
         candidate = value.get("continuation")
         if isinstance(candidate, dict) and "required" in candidate:
             return candidate
@@ -304,6 +307,9 @@ def find_execution_view(value: Any, depth: int = 0) -> dict | None:
         parsed = _parse(value)
         return find_execution_view(parsed, depth + 1) if not isinstance(parsed, str) else None
     if isinstance(value, dict):
+        if (value.get("isError") is True or value.get("ok") is False or value.get("error")
+                or ("code" in value and value["code"] != 200)):
+            return None
         if isinstance(value.get("workflow_id"), str) and isinstance(value.get("next_action"), dict) and "case_order" in value:
             return value
         items = value.values()
@@ -435,6 +441,7 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
     if binding and binding != envelope["workflow_id"]:
         return ledger
     ledger.update(envelope)
+    ledger["checkpoint_pending"] = False
     ledger["awaiting_classification"] = not active
     ledger["session_id"] = session_id
     ledger["updated_at"] = time.time()
@@ -556,8 +563,19 @@ def recovery_context(ledger: dict) -> str:
 
 
 def stop_reason(ledger: dict) -> str:
+    if ledger.get("checkpoint_pending"):
+        return (
+            "[Mino fresh checkpoint required] This turn was explicitly bound to workflow_id="
+            + str(ledger.get("workflow_id", ""))
+            + "; recover its bounded original work_package/execution checkpoint now, with saved query="
+            + json.dumps(ledger.get("execution_query", {}), ensure_ascii=False)
+            + ". Preserve source, scope, profile, request/attempt IDs and unknown writes. "
+            "Read-only reconciliation precedes any dispatch; do not initialize, replay writes, "
+            "or treat an old terminal/blocker as a fresh verdict. Do not promise future execution "
+            "and end the turn before checking the original workflow."
+        )
     return steer_context(ledger) + (
-        " Continue the unfinished work in this explicitly bound turn. "
+        " Continue the unfinished work in this explicitly bound turn. Do not promise future execution and stop. "
         "Stop on delivery, a user task switch/pause/cancellation, a recorded blocker, "
         "or the continuation budget limit."
     )
@@ -579,6 +597,13 @@ def stop_allowed(ledger: dict) -> tuple[bool, str]:
     marker = read_json(marker_path(ledger.get("session_id", "")))
     if not marker.get("workflow_id") or marker["workflow_id"] != ledger.get("workflow_id"):
         return True, ""
+    if ledger.get("checkpoint_pending"):
+        note = budget_note(ledger)
+        if note:
+            return True, note
+        if int(ledger.get("stagnant_continuations") or 0) >= MAX_STAGNANT_CONTINUATIONS:
+            return True, "Mino fresh checkpoint unavailable after bounded recovery; deliver a non-final checkpoint with the concrete capability failure and unblock condition."
+        return False, ""
     if not ledger.get("required"):
         return True, ""
     if (ledger.get("terminal") or ledger.get("paused") or ledger.get("blocked")
