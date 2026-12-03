@@ -1,7 +1,5 @@
 ## Ownership and prerequisites
 
-[中文参考](guide-ownership-and-prerequisites-zh.md). English is the maintained agent reference.
-
 Read [testing extensions](../../mino/references/testing-extensions.md), [feedback review](../../mino/references/feedback-driven-review.md), [execution discipline](../../mino/references/execution-discipline.md), and [session/authentication](../../write-test-cases/references/session-authentication.md) when relevant.
 
 MCP triggers/reads runs; local Scout operations use CLI. Nexus indexes/leases/projects; Scout checks out/executes/retains full records; Workbench forwards original Scout details. Formal task/attempt source/output persists separately from authoring. Remote Scout is formal-only. Formal runs do not inherit debug authentication; account_id constrains leasing, not login proof. Use actual session_record paths, not authoring directories for output.

@@ -1,7 +1,5 @@
 ## Visible reporting
 
-[中文参考](guide-visible-reporting-zh.md). English is the maintained agent reference.
-
 Case expected/status/notes are not requirement authority. Read actual requirement/design before treating wording as required. A “Best Sellers” versus “Bestsellers” discrepancy is accepted only after confirming it is genuinely non-strict/nonrequired; strict source wording remains failed. Do not ask whether to continue already-authorized work or misclassify notes as authoritative requirements.
 
 Use the business categories, preserving returned receipt wording and user language:

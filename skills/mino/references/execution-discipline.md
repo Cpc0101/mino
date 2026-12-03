@@ -1,6 +1,6 @@
 # Test quality, gap handling, and visible receipts
 
-[中文翻译](execution-discipline-zh.md). For supported testing_plan scope/presentation also read [testing plan](testing-plan.md). A board does not replace required immediate formal receipts. Applies only to explicit business testing; speed/tool research/locator improvements do not lower proof standards.
+For supported testing_plan scope/presentation also read [testing plan](testing-plan.md). A board does not replace required immediate formal receipts. Applies only to explicit business testing; speed/tool research/locator improvements do not lower proof standards.
 
 ## Freeze the test contract
 

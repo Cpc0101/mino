@@ -1,6 +1,6 @@
 # Local debugging and execution workspaces
 
-[中文翻译](debug-workspaces-zh.md). These procedures apply only after explicit test-authoring classification; new messages reclassify/rebind per [mino](../../mino/SKILL.md).
+These procedures apply only after explicit test-authoring classification; new messages reclassify/rebind per [mino](../../mino/SKILL.md).
 
 ## Two workspaces
 
@@ -52,3 +52,25 @@ checkpoint(script_path,stage=draft|implemented|path_validated) captures source. 
 status.authoring_progress lists paths/stages/version drift; formal_runs separately lists real linked formal pass/fail/blockage. These do not replace workflow investigation budgets.
 
 After verified close/resource settlement/push, formal case_run pins full commit, script_targets, and debug_origin={session_id,checkpoint_id}. Nexus reads original path_validated checkpoint, target Scout checks checkout before actions. debug_version_mismatch requires real version repair, not omitting origin. One origin links one case; other cases use own checkpoint/task.
+
+## Verified Web output and refresh boundaries (Scout 0.1.189)
+
+`app.exec` Web stdout is a **2000-character** preview at the executor, not the Python debug-fragment output budget. The current executor slices `str(value)` before transport and emits no `stdout_truncated`, original length, or `parsed` field. A downstream event/artifact cannot recover characters already discarded. Do not describe `ActionResult.data.parsed` as a supported Web exec field. JSON.parse in the page does not create that SDK field.
+
+There is no verified direct complete-stdout endpoint or exec limit override. Prefer source-verified bounded read-only facts/fields and supported structured observation/network contracts; for exec-only text, chunk at the page before the cut, keep stable snapshot/version/offset/total and validate complete reconstruction. Each piece must fit below 2000 characters. Do not refetch a mutating API for each chunk. Exact length 2000 is ambiguous, not proof of completeness; parse failures remain output/evidence gaps, not a guessed business failure. `case.nexus.note` sends structured safe fields (up to 65536 encoded bytes, depth 8, message 500 characters on this Scout), and oversize notes are rejected rather than silently sliced. Large original events may require session_artifact; notes are not an escape hatch for raw credentials.
+
+Every fragment captures local files, removes workspace modules from sys.modules, loads captured bytes, and rebinds top-level module/function aliases. Existing instances, closures and references nested in lists/dicts can retain old code. Reconstruct those objects after flow edits; do not cargo-cult importlib.reload inside the snapshot loader. Compare command workspace_hash/code_hash and changed flow hashes. The isolated real worker verified that a new function is available in the second fragment without manual reload, while a module stashed inside a list stays stale. Config edits still require a new session. This does not establish the cause of an unrelated live AttributeError without its original receipts.
+
+For supported Web, `app.close(); app.launch()` or `debug_case_reset` closes the current context and creates a fresh one when no authentication snapshot is injected. Synthetic-cookie executor reproduction verified retention across commands and zero cookies after close/launch. This is not a server-side logout, global revocation, native cache-clearing guarantee, or permission to reset an unknown write. Use a verified visible logout if server session termination is the expectation. Switching tabs never isolates accounts.
+
+## Incremental notes during long commands
+
+The execute response may be terminal-only, but `case.nexus.note` is recorded immediately as script/note, with an event cursor usable while the original command runs. There is no verified automatic progress_interval option on debug_case_execute. Instrument the existing bounded wait, not a second concurrent debug fragment:
+
+```python
+# Inside the original wait loop, at most once per ten seconds:
+case.nexus.note("Authentication wait", progress_phase="identity_wait",
+                elapsed_ms=elapsed_ms, identity_hash=observed_identity_hash)
+```
+
+`phase` is a reserved note keyword: use progress_phase. Read the original session_events with its exclusive from_seq/next_seq cursor; preserve that cursor and filter the original fragment's action bounds/request IDs locally. A page shorter than requested is not EOF; use has_more. Only emitted notes provide progress, not a promise that the runtime observes URL or identity automatically. Use a sanitized source-verified URL path or URL hash, never query tokens/full identity payloads. A note can be visible before command completion, but notes are not business assertions or PASS.

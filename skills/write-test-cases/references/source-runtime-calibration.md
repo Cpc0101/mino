@@ -1,7 +1,5 @@
 ## Source and execution-path calibration
 
-[中文参考](source-runtime-calibration-zh.md). English is the maintained agent reference.
-
 - Keep business acceptance separate from operation mapping: whether roles, permissions, entry points, copy, and layout are acceptance items must come from the locked source. An alternate entry point is allowed only for non-acceptance paths; do not substitute an administrator, API, or another object for the original trigger.
 - The actual UI is a runtime fact, not authorization to change the expectation. "Not found" must distinguish a satisfied negative expectation, a product difference under complete observation, and insufficient observation.
 - Investigation time for a new workflow is `hard` by default and rejects only a new start; an existing workflow remains `advisory`. Reading original commands, waiting, checking unknown writes, and finishing must not be blocked by the investigation budget.

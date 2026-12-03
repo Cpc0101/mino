@@ -1,7 +1,5 @@
 ## Statistics, time, and frozen multi-target receipts
 
-[中文参考](guide-statistics-time-and-frozen-multi-target-receipts-zh.md). English is the maintained agent reference.
-
 Separate statistics.formal/authoring/preparation/unclassified; formal.pass_rate is null without valid judgment, not 0/100%. Refused/blocked/skipped/cancelled/unverified stay distinct. completed is terminal, executed needs script evidence; execution_started=no alone does not prove script body absent.
 
 Case executions, source expectations, registered assertions, auxiliary assertions, requested_total, selected total, and original total are different metrics. Inspect cases_reported/cases_missing. Bind conclusions to same task/session/attempt/revision/source_hash/record times. Preparation/resume/historical partial evidence remain separate; do not merge them into original/current PASS.

@@ -1,7 +1,5 @@
 ## First Mino workflow in a new session
 
-[中文参考](guide-first-mino-workflow-in-a-new-session-zh.md). English is the maintained agent reference.
-
 1. Run the installed skill's read-only preflight before business operations:
 
 ```bash
@@ -33,7 +31,6 @@ If not `current`, explain that skill/MCP instructions guide selection while the 
 Versions `0.1.15` and earlier lack this unified preflight entry. Use `update-skills` to install `0.1.16+` after approval, then start a new session; the agent executes installation.
 
 Session preflight uses `check_updates.py --json --session-id <real-client-session-id>`. The completed result persists independently of turn activation and context compaction. No session ID means a standalone uncached diagnostic, not a QA startup. `--refresh` is only for explicit maintenance; local skill-version/Scout-binary changes invalidate the cached preflight automatically. A cached `checked_at` is the original observation time, not a new network verification. Completed brief/full guide sections and normalized tool-schema queries are reused through hook receipts in both QA profiles; errors and incomplete checks remain retryable.
-
 
 For NEW explicit QA with current trusted hooks, explicitly arm `install_codex_guard.py --activate-startup-session <real-session-id> --profile testing|execute-only` before preflight/registration. Startup-only activation does not claim a workflow, dispatch or resume old tasks. Genuine preflight blockers use `--checkpoint-startup-session` with reason/next-action/evidence and the exact non-final receipt; optional maintenance or unrelated missing history are not blockers. After verifying the current owned workflow, explicitly promote through --activate-session. Startup protection remains until phase, binding and actual accepted progression exist, then hands over to the unfinished-workflow guard.
 

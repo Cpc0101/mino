@@ -1,6 +1,6 @@
 # API, matrices, page assets, reports, and defect writeback
 
-[中文翻译](testing-extensions-zh.md). Check ACTUAL deployed Scout/Nexus capability schemas: source implementation/host fixtures do not prove installation, app SDK integration, or physical-device acceptance. These interfaces are for explicit testing, not automatic development takeover.
+Check ACTUAL deployed Scout/Nexus capability schemas: source implementation/host fixtures do not prove installation, app SDK integration, or physical-device acceptance. These interfaces are for explicit testing, not automatic development takeover.
 
 ## API targets and preparation
 

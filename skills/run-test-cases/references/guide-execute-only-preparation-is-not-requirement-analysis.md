@@ -1,7 +1,5 @@
 ## Execute-only: preparation is not requirement analysis
 
-[中文参考](guide-execute-only-preparation-is-not-requirement-analysis-zh.md). English is the maintained agent reference.
-
 Only after confirming same-task reuse/resume of implemented fixed-revision scripts (not merely completed manual cases), reuse original task/workflow/source snapshot/full IDs/script revision. Confirm app/surface/environment, then prepare → formally execute → write back. No source reread/init/analysis/authoring or unrequested scope expansion. Missing original bindings are concrete gaps, not permission to reconstruct them. With real session_id, explicitly activate --profile execute-only and --workflow-id <original ID>; absent session ID means behavioral routing only, not claimed interception.
 
 Read one bounded receipt:

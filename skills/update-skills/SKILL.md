@@ -5,7 +5,7 @@ description: Check or consentedly install/update Mino skills, Scout releases, an
 
 # Skill updates and Scout release checks
 
-[中文翻译](SKILL-zh.md). Source: https://github.com/Cpc0101/mino.git, skills/ with root VERSION/CHANGELOG.md.
+Source: https://github.com/Cpc0101/mino.git, skills/ with root VERSION/CHANGELOG.md.
 
 ## Read-only preflight
 

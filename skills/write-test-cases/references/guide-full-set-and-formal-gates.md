@@ -1,7 +1,5 @@
 ## Full-set and formal gates
 
-[中文参考](guide-full-set-and-formal-gates-zh.md). English is the maintained agent reference.
-
 Before authoring, obtain complete expected_case_ids and successful case_source_read.read_id, initialize source_read_id, and reconcile returned expected_units. Process 5–10 per batch via coverage.next_actions/next_units until all_implemented=true. Blocked/failed/deferred are explicit gaps, not full implementation. implementation_complete/complete may indicate phase disposition, not fully implemented or formally verified. Formal verification separately needs verification_missing/all_verified. Report implemented/expected_total and remaining IDs every batch; files/current runnable subset are not the total.
 
 Use installed runtime signatures, not memory; inspect source when uncertain:

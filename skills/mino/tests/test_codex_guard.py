@@ -137,13 +137,13 @@ class CodexGuardTests(unittest.TestCase):
         self.assertEqual(self.ack_stop().stdout, "")
         self.assertTrue(self.ledger()["checkpoint_pending"])
 
-    def test_budget_stop_requires_checkpoint_instead_of_future_promise(self) -> None:
+    def test_stagnation_stop_requires_checkpoint_instead_of_future_promise(self) -> None:
         guard._apply(self.hooks)
         self.post(self.continuation())
         key = hashlib.sha256(b"fixture-qa").hexdigest()
         path = self.hooks.parent / "hooks" / "mino-test-runs" / f"{key}.json"
         ledger = self.ledger()
-        ledger["tool_calls"] = 200
+        ledger["stagnant_continuations"] = 2
         path.write_text(json.dumps(ledger))
         first = json.loads(self.stop().stdout)
         self.assertEqual(first["decision"], "block")
@@ -176,15 +176,15 @@ class CodexGuardTests(unittest.TestCase):
         self.assertTrue(self.ledger()["awaiting_classification"])
         self.assertNotIn("block", self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa"}).stdout)
 
-    def test_execute_only_bounds_discovery_but_not_execution_checkpoints(self) -> None:
+    def test_execute_only_does_not_quota_distinct_discovery_reads(self) -> None:
         guard._apply(self.hooks)
         guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only", workflow_id="wf-1")
         base = {"session_id": "fixture-qa", "tool_name": "mcp__mino__cli_query"}
         for cmd in (["help"], ["schema", "sheets.cells-get"], ["sheets", "--help"]):
             self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
                 **base, "tool_input": {"plugin": "feishu", "command": cmd}}).stdout, "")
-        self.assertIn("discovery budget exhausted", self.run_hook("mino_pre_tool_use.py", {
-            **base, "tool_input": {"plugin": "feishu", "command": ["sheets"], "options": {"help": True}}}).stdout)
+        self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
+            **base, "tool_input": {"plugin": "feishu", "command": ["sheets"], "options": {"help": True}}}).stdout, "")
         actual = {"plugin": "feishu", "command": ["sheets", "+cells-get"], "options": {"range": "A42:A42"}}
         self.assertEqual(self.run_hook("mino_pre_tool_use.py", {**base, "tool_input": actual}).stdout, "")
 
@@ -493,20 +493,21 @@ class CodexGuardTests(unittest.TestCase):
 
         self.assertEqual(self.ledger()["stagnant_continuations"], 0)
 
-    def test_stop_allows_at_continuation_limit(self) -> None:
+    def test_total_continuation_count_does_not_trigger_handoff(self) -> None:
         guard._apply(self.hooks)
         self.post(self.continuation())
         key = hashlib.sha256(b"fixture-qa").hexdigest()
         path = Path(self.temp.name) / "codex" / "hooks" / "mino-test-runs" / f"{key}.json"
         ledger = json.loads(path.read_text(encoding="utf-8"))
-        ledger["continuations"] = guard_max = 32
+        ledger["continuations"] = 100
         path.write_text(json.dumps(ledger), encoding="utf-8")
 
         result = self.run_hook("mino_stop_continue.py", {"session_id": "fixture-qa", "stop_hook_active": False})
 
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)["decision"], "block")
-        self.assertEqual(guard_max, 32)
+        self.assertNotIn("mino_checkpoint", result.stdout)
+        self.assertEqual(self.ledger()["continuations"], 101)
 
     def test_all_hooks_are_silent_without_state(self) -> None:
         guard._apply(self.hooks)

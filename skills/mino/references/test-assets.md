@@ -1,7 +1,5 @@
 # Test assets and active preparation
 
-[中文翻译](test-assets-zh.md).
-
 ## Resource gaps versus internal tool errors
 
 Repair plugin/command/session/attempt/workflow/node/parameter positions using actual schema/bindings/mappings; internal defaults are not user targets. Ask only about multiple real matching targets or missing business facts; read/acknowledge existing answers. No current image/model/split output is a preparation gap, not automatically final blockage.

@@ -1,7 +1,5 @@
 ## Data preparation and convergence
 
-[中文参考](guide-data-preparation-and-convergence-zh.md). English is the maintained agent reference.
-
 Use workflow start/finish/budgets for investigations, not ordinary polling. Facts, not labels/memory absence, determine missing data. Agent chooses reuse/explicit preparation/substitute within authorization; flows do not autonomously replenish. Unknown creation is reconciled against the same attempt; identical blockers without new facts are not rerun. Continue independent units and separately report analysis/scripts/preparation/formal verification.
 
 1. resource_account_select(project/env/app/data_requirements) returns candidates even without memory; match identity/environment, inventory is a clue.

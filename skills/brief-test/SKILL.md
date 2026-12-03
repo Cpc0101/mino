@@ -5,7 +5,7 @@ description: Turn an explicit QA request into a factual brief covering environme
 
 # Testing brief
 
-[中文翻译](SKILL-zh.md). For traversal/environment differences/full acceptance read [testing plan](../mino/references/testing-plan.md); do not claim unsupported deployment capabilities. Read [execution discipline](../mino/references/execution-discipline.md); never invent environments/packages/model IDs/expectations.
+For traversal/environment differences/full acceptance read [testing plan](../mino/references/testing-plan.md); do not claim unsupported deployment capabilities. Read [execution discipline](../mino/references/execution-discipline.md); never invent environments/packages/model IDs/expectations.
 
 The brief replaces manual organization, not approval. Publish it visibly, then continue the already-requested next actions without redundant permission questions. Unknown cells are recorded/skipped while independent work proceeds. A brief-only request does not authorize script execution or external writeback. Ask when continuing would choose the wrong object (unmatched projects, unresolved destination/write capability), not about facts already supplied or verified. Locked-source script edits/receipt reads skip a new brief.
 

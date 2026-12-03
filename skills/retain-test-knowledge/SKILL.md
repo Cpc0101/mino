@@ -5,7 +5,7 @@ description: Retain reusable test decisions, human corrections, defect patterns,
 
 # Retain reusable test knowledge
 
-[中文翻译](SKILL-zh.md). Read [feedback-driven review](../mino/references/feedback-driven-review.md) for corrections and proof that a subsequent task actually used memory.
+Read [feedback-driven review](../mino/references/feedback-driven-review.md) for corrections and proof that a subsequent task actually used memory.
 
 Knowledge lives in Nexus; skills describe retrieval/verification/use. Do not copy the knowledge base into SKILL.md or treat chat history as authority. Independent memory maintenance does not create business testing; ongoing testing keeps its original task/workflow.
 

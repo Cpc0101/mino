@@ -70,7 +70,7 @@ def _remove_path(path: Path) -> None:
 
 
 def _strip_localized_references(text: str) -> str:
-    """Remove source-only Chinese links so installed Markdown has no broken targets."""
+    """Remove translation links from legacy bilingual packages during installation."""
     text = re.sub(
         r"English is the maintained (?:agent )?entry; \[[^\]]+\]\([^)]*-zh\.md\) "
         r"(?:is reference only|is not an additional skill)\.",

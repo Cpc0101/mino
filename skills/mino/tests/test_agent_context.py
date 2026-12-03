@@ -111,6 +111,15 @@ class AgentContextTests(unittest.TestCase):
         self.assertTrue(ledger["agent_dispatch_capacity_exhausted"])
         self.assertEqual(ledger["agent_dispatches"][0]["request"]["client_request_id"], "0")
 
+    def test_full_dispatch_ledger_denies_new_dispatch_but_allows_receipt_lookup(self):
+        for index in range(32):
+            self.hook("mcp__mino__debug_case_execute", {"session_id": f"debug-{index}",
+                      "client_request_id": str(index)}, None)
+        denied = self.pre("mcp__mino__case_run", {"client_request_id": "new"})
+        self.assertEqual(denied["permissionDecision"], "deny")
+        self.assertIn("ledger is full", denied["permissionDecisionReason"])
+        self.assertNotIn("permissionDecision", self.pre("mcp__mino__task_admission", {"client_request_id": "old"}))
+
     def pre(self, tool, args):
         result = subprocess.run([sys.executable, str(self.base / "mino_pre_tool_use.py")],
             input=json.dumps({"session_id": "fixture", "tool_name": tool, "tool_input": args}),

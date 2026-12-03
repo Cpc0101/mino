@@ -1,7 +1,5 @@
 ## Visual evidence and locators
 
-[中文参考](guide-visual-evidence-and-locators-zh.md). English is the maintained agent reference.
-
 vlm(prompt) captures this app's current screen and returns description, not assertion. vlm(...,verdict="pass") aborts on failed judgment with vlm_failed. sample(duration_ms,interval_ms) collects frames; vlm_frame examines an indexed frame. Web screenshot defaults full_page=True; specify False for actual viewport needs. Full images/events stay on original Scout and are forwarded on demand, not long-term Nexus storage.
 
 Coordinates are last-resort visual operations, not reusable selectors. Prefer pages controls; VLM neither returns nodes nor supplies locator_spec. Missing native text uses actual Scout ocr text/bounds/confidence to declare ocr_text with measured relative/region relationships; no script-installed OCR or saved absolute screenshot coordinates. Scout handles coordinate transforms.

@@ -144,10 +144,10 @@ class StartupGuardTests(unittest.TestCase):
         self.assertEqual(archived['execution_query'], {'revision': 'fixed'})
         self.assertEqual(archived['workflow_id'], 'old-workflow')
 
-    def test_budget_exits_have_nonfinal_checkpoint_not_success(self):
+    def test_stagnation_exits_have_nonfinal_checkpoint_not_success(self):
         self.arm()
         path = self.base / 'mino-test-runs' / self.key
-        ledger = self.ledger(); ledger['tool_calls'] = 200
+        ledger = self.ledger(); ledger['stagnant_continuations'] = 2
         path.write_text(json.dumps(ledger))
         first = self.stop()
         self.assertEqual(first['decision'], 'block')

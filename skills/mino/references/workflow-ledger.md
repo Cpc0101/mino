@@ -1,8 +1,8 @@
 # Workflow progress, repeated blockers, and investigation budgets
 
-[中文翻译](workflow-ledger-zh.md). Explicit testing only; ordinary development/deployment/control-plane diagnostics create no business workflow. On new requests follow [mino](../SKILL.md) classification/rebinding before recovery.
+Explicit testing only; ordinary development/deployment/control-plane diagnostics create no business workflow. On new requests follow [mino](../SKILL.md) classification/rebinding before recovery.
 
-Record analysis/authoring/preparation/verification through Nexus MCP, isolated by owner/workflow. Agent/Scout do not create local business-progress databases. Verify actual agent_guide schemas for init/start/finish/resolve/get. Scope fixes project/requirement/current selection; independent cases/gaps are units. Reuse scope/budget; no reset to bypass convergence. Read actual returned stage/total count/time budgets rather than conflicting historical defaults. Polling existing tasks is not new investigation.
+Record analysis/authoring/preparation/verification through Nexus MCP, isolated by owner/workflow. Agent/Scout do not create local business-progress databases. Verify actual agent_guide schemas for init/start/finish/resolve/get. Scope fixes project/requirement/current selection; independent cases/gaps are units. Reuse scope/history; no reset to bypass convergence. New workflows use advisory time and reference-only default attempt counts; explicitly supplied counts and legacy hard settings remain enforced. Read actual returned stage/total count/time budgets rather than conflicting historical defaults. Polling existing tasks is not new investigation.
 
 ## Source locking and investigation receipts
 
@@ -40,6 +40,10 @@ Writes use start writes=true; unknown finish carries write_outcome=unknown/origi
 ```
 
 resolve appends facts without erasing unknown history/changing verdict/releasing isolation. 409 requires original-attempt read, not write replay.
+
+## Audited budget adjustment
+
+When supported by the deployed tool schema, use agent_workflow_execution with execution.action=adjust_budget, the original workflow_id, request_id, expected_revision, reference and note. stage_budget/total_budget accept an integer or null (unlimited); time_budget_policy accepts hard/advisory; part_id plus max_full_runs adjust a part’s full-run cap (null removes it). Preserve source, manifest, revision, receipts and unknown writes. remaining=null means no hard cap; reference_remaining fields are advisory observations. Never treat exhausted reference counters as denial. Server history is retained; use compact summaries and revision-stable pages rather than loading full histories. Older servers without this action require a concrete capability checkpoint, not an invented operation.
 
 ## Coverage, time, and help
 

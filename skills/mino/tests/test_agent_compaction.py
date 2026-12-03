@@ -214,7 +214,7 @@ class AgentCompactionTests(unittest.TestCase):
         self.assertEqual(terminal["business_verdict"], "not_evaluated")
         self.assertNotIn("PASS", json.dumps(terminal, sort_keys=True))
 
-    def test_unknown_formal_write_exposes_receipt_gap_then_reads_waiting_and_terminal(self) -> None:
+    def test_unknown_formal_write_recovers_admission_then_reads_original_task(self) -> None:
         self.post("mcp__mino__case_run", {
             "client_request_id": "formal-original", "commit_sha": "fixed-revision",
         }, {"error": "transport_timeout"})
@@ -223,19 +223,22 @@ class AgentCompactionTests(unittest.TestCase):
         self.assertEqual(row["state"], "unknown")
         self.assertEqual(row["request"]["commit_sha"], "fixed-revision")
         action = view["recovery_actions"][0]
-        self.assertEqual(action["gap"], "original_task_receipt_missing")
+        self.assertEqual(action["tool"], "task_admission")
+        self.assertEqual(action["arguments"], {"request_id": "formal-original"})
         self.assertEqual(action["state"], "unknown")
         self.assertTrue(action["read_only"])
         self.assertFalse(action["replay_allowed"])
-        self.assertIn("original task_id", action["required_before_recovery"])
         denied = self.pre("mcp__mino__case_run", {"client_request_id": "replacement"})
         self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("formal-original", denied["hookSpecificOutput"]["permissionDecisionReason"])
 
-        self.post("mcp__mino__case_run", {"client_request_id": "formal-original"},
-                  {"ok": True, "data": {"task_id": "run-formal", "execution_pending": True, "version": "v1"}})
+        self.post("mcp__mino__task_admission", {"request_id": "formal-original"},
+                  {"run_id": "wrong", "request_id": "other"})
+        self.assertEqual(self.context()["checkpoint"]["agent_dispatches"][0]["state"], "unknown")
+        self.post("mcp__mino__task_admission", {"request_id": "formal-original"},
+                  {"run_id": "run-formal", "request_id": "formal-original"})
         waiting = self.context()
-        self.assertEqual(waiting["checkpoint"]["agent_dispatches"][0]["state"], "waiting")
+        self.assertEqual(waiting["checkpoint"]["agent_dispatches"][0]["state"], "accepted")
         action = waiting["recovery_actions"][0]
         self.assertEqual(action["tool"], "task_snapshot")
         self.assertEqual(action["arguments"]["task_id"], "run-formal")

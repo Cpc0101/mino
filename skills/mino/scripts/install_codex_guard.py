@@ -478,7 +478,7 @@ def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, 
             if not promoting_startup:
                 ledger.update(continuations=0, stagnant_continuations=0, tool_calls=0,
                               tool_text_chars=0, recovery_no_progress_reads=0, budget_started_at=time.time())
-                for key in ("first_dispatch_at", "last_agent_progress_at", "last_watchdog_notice_at"):
+                for key in ("first_dispatch_at", "last_agent_progress_at", "last_watchdog_notice_at", "local_progress_digests"):
                     ledger.pop(key, None)
             ledger["checkpoint_pending"] = bool(binding)
             ledger.pop("stop_notice_sent", None)

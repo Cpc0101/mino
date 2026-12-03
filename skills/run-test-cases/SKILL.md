@@ -5,7 +5,7 @@ description: Formally run implemented Mino QA cases through Nexus, read original
 
 # Execute existing cases with bounded context
 
-English is the maintained entry; [中文参考](SKILL-zh.md) is reference only. Reply in the user's language.
+Reply in the user's language.
 
 ## Execute-only path
 
@@ -47,6 +47,10 @@ When progressive MCP is exposed by the deployed schema, search names for the cur
 | Long-running matrix | [Matrix](references/guide-long-running-matrices.md) |
 | Formal Feishu result writeback | [Execute-only details](references/guide-execute-only-preparation-is-not-requirement-analysis.md) |
 
-A preparation/debug pass is not formal verification. Product failures remain failures; repair only proven script/source issues, preserve original expectations, and rerun only affected authorized units. Cancellation ACK is not worker stop; unknown writes retain isolation. Don't retry a failure without new evidence. Respect hook call/text/time budgets; deliver a non-final checkpoint when exhausted, not a completed verdict.
+A preparation/debug pass is not formal verification. Product failures remain failures; repair only proven script/source issues, preserve original expectations, and rerun only affected authorized units. Cancellation ACK is not worker stop; unknown writes retain isolation. Don't retry a failure without new evidence. Hook call/text/time totals are metrics, not hard-stop budgets. Keep context small with bounded reads, cache reuse and compaction. Preserve real blockers and unknown writes; explicit or legacy hard server budgets may be adjusted through the same workflow’s audited adjust_budget action, never by resetting history.
 
 Source/UI drift, mapping repair or stalled probes: read [source/runtime calibration](references/source-runtime-calibration.md). This does not activate a testing workflow for product development.
+
+## Source authority for conflicting expectations
+
+Apply [source authority](../product-context/references/source-authority.md) before treating a source disagreement as a blocker. Functional logic: confirmed chat > PRD > technical > Figma > cases. UI interaction: confirmed chat > Figma > PRD > technical > cases. Preserve the decision audit; same-rank conflicts need explicit replacement evidence, not timestamps or runtime behavior. Only unresolved decisions block dependent cases. Frozen source/revision changes use the supported change mechanism, not silent baseline edits.

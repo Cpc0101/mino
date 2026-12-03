@@ -1,7 +1,5 @@
 ## Environment and data boundaries
 
-[中文参考](guide-environment-and-data-boundaries-zh.md). English is the maintained agent reference.
-
 Nexus is a cloud MCP service. The user's machine runs Scout; residual local Nexus databases, release directories, or ports are not task data sources.
 
 - Use the portless endpoint `https://nexus.minocc.top/mcp`. A client URL with `:8443` or a development port is stale; migrate only that MCP URL using `onboarding`, and do not reuse it.

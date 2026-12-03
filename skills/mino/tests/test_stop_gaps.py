@@ -188,7 +188,7 @@ class StopGapTests(unittest.TestCase):
     def test_g3_identical_promises_are_rejected_then_unconfirmed_handoff_is_visible(self):
         self.activate()
         self.envelope()
-        self.change(tool_calls=200)
+        self.change(tool_calls=200, stagnant_continuations=2)
         promise = '我会继续测试，然后回写。'
         for _ in range(2):
             self.assertEqual(self.stop(promise)['decision'], 'block')
@@ -205,6 +205,26 @@ class StopGapTests(unittest.TestCase):
         denied = self.event('mino_pre_tool_use.py', tool_name='mcp__mino__case_run', tool_input={})
         self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
 
+    def test_checkpoint_keeps_recovery_reads_and_local_work_available(self):
+        self.activate()
+        self.envelope()
+        self.change(stagnant_continuations=2, execution_query={'padding': 'x' * 300000})
+        requested = self.stop()
+        self.assertLess(len(requested['reason']), 14000)
+        facts = self.ledger()['stop_checkpoint']['facts']
+        self.assertIn('facts_sha256', facts)
+        for status in ('requested', 'confirmed'):
+            if status == 'confirmed':
+                self.assertEqual(self.stop(json.dumps(self.ack())), {})
+            self.assertEqual(self.ledger()['stop_checkpoint']['status'], status)
+            for tool in ('mcp__mino__task_get', 'mcp__mino__task_wait', 'mcp__mino__task_admission', 'mcp__mino__session_events',
+                         'mcp__mino__case_sheet_reconcile', 'Bash'):
+                self.assertEqual(self.event('mino_pre_tool_use.py', tool_name=tool, tool_input={}), {})
+            self.assertEqual(self.event('mino_pre_tool_use.py', tool_name='mcp__mino__agent_workflow_execution',
+                tool_input={'execution': {'action': 'adjust_budget'}}), {})
+            denied = self.event('mino_pre_tool_use.py', tool_name='mcp__mino__case_run', tool_input={})
+            self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
+
     def test_g3_visible_ack_binds_facts_identity_and_nonfinal_summary(self):
         mutations = [('workflow_id', 'other'), ('state_token', 'old'), ('checkpoint_id', 'other'),
                      ('final', True), ('facts', {}), ('summary', {})]
@@ -212,7 +232,7 @@ class StopGapTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.activate()
                 self.envelope(state_token=field)
-                self.change(tool_calls=200)
+                self.change(tool_calls=200, stagnant_continuations=2)
                 self.assertEqual(self.stop()['decision'], 'block')
                 ack = self.ack()
                 ack['mino_checkpoint'][field] = value
@@ -224,7 +244,7 @@ class StopGapTests(unittest.TestCase):
     def test_g3_receipt_is_invalidated_by_new_state_and_new_turn(self):
         self.activate()
         self.envelope()
-        self.change(tool_calls=200)
+        self.change(tool_calls=200, stagnant_continuations=2)
         self.stop()
         old = self.ack()
         self.envelope(state_token='v2')
@@ -234,7 +254,7 @@ class StopGapTests(unittest.TestCase):
         self.assertNotIn('stop_checkpoint', self.ledger())
         self.assertTrue(self.ledger()['checkpoint_pending'])
         self.assertEqual(self.ledger()['tool_calls'], 0)
-        self.change(tool_calls=200)
+        self.change(tool_calls=200, stagnant_continuations=2)
         self.assertEqual(self.stop(json.dumps(old))['decision'], 'block')
 
     def test_g4_nested_unknown_identities_survive_blocker_and_resume(self):

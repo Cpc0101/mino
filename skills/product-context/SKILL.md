@@ -5,7 +5,7 @@ description: Build or read a source-traceable product context from requirements,
 
 # Understand the product before probing its UI
 
-[中文参考](SKILL-zh.md). This skill does not itself activate a test workflow or expand the user's case set. Current intent is classified by [mino](../mino/SKILL.md). Use [tool-knowledge](../tool-knowledge/SKILL.md) only for the selected source operation.
+This skill does not itself activate a test workflow or expand the user's case set. Current intent is classified by [mino](../mino/SKILL.md). Use [tool-knowledge](../tool-knowledge/SKILL.md) only for the selected source operation.
 
 ## Reuse before reading
 
@@ -21,7 +21,7 @@ Read requirement and decision text, not just titles. Where a Figma link exists, 
 | Figma design/prototype | Declared layout/components/text/trigger/actions | Implemented routes, permissions, runtime selectors, PASS |
 | Code / Scout runtime | Implementation mapping / actual observed behavior | Authority to silently rewrite an expectation |
 
-Represent each relevant path as entry → role/precondition → current state → action/trigger → expected state → assertion. Each nonempty field needs its source anchor. Missing role, entry, branch or expectation stays unknown; conflicts retain both statements and need an explicit applicable decision. No drawn interaction does not mean no behavior.
+Represent each relevant path as entry → role/precondition → current state → action/trigger → expected state → assertion. Each nonempty field needs its source anchor. Missing role, entry, branch or expectation stays unknown; conflicts retain both statements and follow source authority before requesting a missing decision. No drawn interaction does not mean no behavior.
 
 ## Freeze and consume the existing Nexus package
 
@@ -40,3 +40,7 @@ A failed probe gets one evidence-based correction. If the next bounded probe sti
 After a path is verified, reuse stable object/page/action identities in existing pages/shared helpers and propose source-linked application knowledge through the normal review flow. Figma nodes/bounds never become verified runtime locators. Formal assertions remain on Scout and retain the original case expectations.
 
 Source/UI drift, mapping repair or stalled probes: read [source/runtime calibration](references/source-runtime-calibration.md). This does not activate a testing workflow for product development.
+
+## Source authority for conflicting expectations
+
+Apply [source authority](references/source-authority.md) before treating a source disagreement as a blocker. Functional logic: confirmed chat > PRD > technical > Figma > cases. UI interaction: confirmed chat > Figma > PRD > technical > cases. Preserve the decision audit; same-rank conflicts need explicit replacement evidence, not timestamps or runtime behavior. Only unresolved decisions block dependent cases. Frozen source/revision changes use the supported change mechanism, not silent baseline edits.

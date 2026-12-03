@@ -1,6 +1,6 @@
 # Review after human corrections
 
-[中文翻译](feedback-driven-review-zh.md). Apply the relevant section for missing entrances/configuration, asynchronous waits, negative checks, or batch omissions. App-specific icons/models/parameters belong in sourced/version-scoped team knowledge, not universal skill rules.
+Apply the relevant section for missing entrances/configuration, asynchronous waits, negative checks, or batch omissions. App-specific icons/models/parameters belong in sourced/version-scoped team knowledge, not universal skill rules.
 
 ## Entrances and creatable prerequisites
 

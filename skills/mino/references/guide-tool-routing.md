@@ -1,7 +1,5 @@
 ## Tool routing
 
-[中文参考](guide-tool-routing-zh.md). English is the maintained agent reference.
-
 For explicit Mino testing and Mino node management, use these routes rather than platform defaults:
 
 | Work | Default route |

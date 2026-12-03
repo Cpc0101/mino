@@ -1,6 +1,6 @@
 # Testing parts and single-run full-scope delivery
 
-[中文翻译](testing-plan-zh.md). Explicit testing only. New full/traversal/multi-environment tasks use this contract when actual MCP supports agent_workflow_execution and init.testing_plan. Missing support is a capability gap, not claimed full-run admission/automatic continuation. This document does not authorize installs/updates/persistent routing changes.
+Explicit testing only. New full/traversal/multi-environment tasks use this contract when actual MCP supports agent_workflow_execution and init.testing_plan. Missing support is a capability gap, not claimed full-run admission/automatic continuation. This document does not authorize installs/updates/persistent routing changes.
 
 ## Task type and frozen scope
 

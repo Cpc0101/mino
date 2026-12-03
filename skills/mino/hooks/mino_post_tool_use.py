@@ -39,7 +39,10 @@ def handle(payload: dict, session_id: str) -> int:
     if tool_name in {"mcp__mino__task_wait", "mcp__mino__task_snapshot"}:
         view = state.find_task_view(payload.get("tool_response"))
         if view is not None and isinstance(tool_input, dict) and view["task_id"] == tool_input.get("task_id"):
-            state.record_task_view(session_id, view)
+            timeout = tool_input.get("timeout_sec", 20)
+            waited = (tool_name == "mcp__mino__task_wait" and type(timeout) in (int, float)
+                      and timeout >= 5 and tool_input.get("after_version") == view["version"])
+            state.record_task_view(session_id, view, waited=waited)
 
     if (tool_name == "mcp__mino__agent_workflow_get" and isinstance(tool_input, dict)
             and tool_input.get("section") in {"execution", "work_package"}):

@@ -27,56 +27,46 @@ def is_bundled_upstream(path: Path) -> bool:
 
 @unittest.skipUnless(
     SOURCE_CHECKOUT,
-    "bilingual source and installer checks require a repository checkout",
+    "source and installer checks require a repository checkout",
 )
-class BilingualDocsTests(unittest.TestCase):
+class SkillDocsTests(unittest.TestCase):
     def test_asset_and_mode_correction_contract_is_linked_from_entries(self):
         for skill in ('mino', 'run-test-cases', 'write-test-cases'):
-            for suffix in ('', '-zh'):
-                text = (SKILLS / skill / f'SKILL{suffix}.md').read_text()
-                with self.subTest(skill=skill, suffix=suffix):
-                    self.assertIn('agent_task_reconfigure', text)
-                    self.assertIn('guide-reuse-the-correct-task-phases', text)
-        for suffix in ('', '-zh'):
-            text = (SKILLS / 'mino' / 'references' / f'guide-reuse-the-correct-task-phases{suffix}.md').read_text()
-            for literal in ('expected_revision', 'event_id', 'agent_task_unlink', 'relation="reference"',
-                            'scope/reference/dependency', '--task-id', 'source', 'CSV', 'Feishu',
-                            'full', 'authoring', 'expected_units', 'client_request_id'):
-                with self.subTest(suffix=suffix, literal=literal):
-                    self.assertIn(literal, text)
-        english = (SKILLS / 'mino' / 'references' / 'guide-reuse-the-correct-task-phases.md').read_text()
-        chinese = (SKILLS / 'mino' / 'references' / 'guide-reuse-the-correct-task-phases-zh.md').read_text()
-        self.assertNotIn('is missing-script authoring requested?', english)
-        self.assertNotIn('是否要求补写缺失脚本？', chinese)
-        self.assertIn('necessary preparation', english)
-        self.assertIn('不再要求用户说', chinese)
+            text = (SKILLS / skill / 'SKILL.md').read_text()
+            with self.subTest(skill=skill):
+                self.assertIn('agent_task_reconfigure', text)
+                self.assertIn('guide-reuse-the-correct-task-phases', text)
+        text = (SKILLS / 'mino' / 'references' / 'guide-reuse-the-correct-task-phases.md').read_text()
+        for literal in ('expected_revision', 'event_id', 'agent_task_unlink', 'relation="reference"',
+                        'scope/reference/dependency', '--task-id', 'source', 'CSV', 'Feishu',
+                        'full', 'authoring', 'expected_units', 'client_request_id'):
+            with self.subTest(literal=literal):
+                self.assertIn(literal, text)
+        self.assertNotIn('is missing-script authoring requested?', text)
+        self.assertIn('necessary preparation', text)
 
-    def test_every_document_has_a_language_peer(self):
-        for path in SKILLS.rglob("*.md"):
+    def test_source_maintains_no_translation_peers(self):
+        translated = [path for path in SKILLS.rglob('*-zh.md') if not is_bundled_upstream(path)]
+        self.assertEqual(translated, [])
+        for path in SKILLS.rglob('*.md'):
+            if is_bundled_upstream(path):
+                continue
             with self.subTest(path=path.relative_to(SKILLS)):
-                if is_bundled_upstream(path):
-                    continue
-                if path.stem.endswith("-zh"):
-                    peer = path.with_name(path.stem[:-3] + ".md")
-                else:
-                    peer = path.with_name(path.stem + "-zh.md")
-                self.assertTrue(peer.is_file(), f"Missing language peer: {peer}")
-                self.assertNotEqual(path.read_text(), peer.read_text())
+                self.assertNotRegex(path.read_text(), r"\]\([^)]*-zh\.md\)")
 
-    def test_entrypoints_have_english_frontmatter_and_reference_translation(self):
-        for path in SKILLS.glob("*/SKILL.md"):
+    def test_entrypoints_have_english_frontmatter(self):
+        for path in SKILLS.glob('*/SKILL.md'):
             with self.subTest(skill=path.parent.name):
                 text = path.read_text()
-                self.assertTrue(text.startswith("---\n"))
-                header = text.split("---\n", 2)[1]
-                self.assertRegex(header, rf"(?m)^name: {re.escape(path.parent.name)}$")
-                description = re.search(r"(?m)^description: (.+)$", header)
+                self.assertTrue(text.startswith('---\n'))
+                header = text.split('---\n', 2)[1]
+                self.assertRegex(header, rf'(?m)^name: {re.escape(path.parent.name)}$')
+                description = re.search(r'(?m)^description: (.+)$', header)
                 self.assertIsNotNone(description)
-                self.assertNotRegex(description.group(1), r"[\u4e00-\u9fff]")
+                self.assertNotRegex(description.group(1), r'[\u4e00-\u9fff]')
                 value = description.group(1)
-                if ": " in value:
-                    self.assertTrue(value.startswith(('"', "'")), "YAML colon-space requires a quoted description")
-                self.assertIn("SKILL-zh.md", text)
+                if ': ' in value:
+                    self.assertTrue(value.startswith(('"', "'")), 'YAML colon-space requires a quoted description')
 
     def test_local_document_links_and_code_fences_are_valid(self):
         for path in SKILLS.rglob("*.md"):

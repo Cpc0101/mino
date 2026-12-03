@@ -1,7 +1,5 @@
 ## Authoring procedure
 
-[中文参考](guide-authoring-procedure-zh.md). English is the maintained agent reference.
-
 Read [runtime data/flows](../references/runtime-data-and-flows.md) for objects/preparation, [session/authentication](../references/session-authentication.md) for resume/leases/login/OTP, and [debug workspaces](../references/debug-workspaces.md) on first local authoring.
 
 1. Lock source/version/setup/actions/expectations using analyze-test-case; brief in_scope governs current subset while full source stays locked.
@@ -15,3 +13,9 @@ Read [runtime data/flows](../references/runtime-data-and-flows.md) for objects/p
 9. Repair from actual failure, reverify affected paths, freeze new SHA, and preserve new formal attempt.
 
 Report expected_total/declared/drafts/fully-implemented/path-validated/formally-executed/pass/fail/blocked/not-executed with revisions/evidence. Read coverage after each batch, not memory/file count. Before formal commit run mino-scout check --require-cases ., resolve error/warning and rerun; source_remote/info remains. Debug fragments still obey Scout routing/error/evidence requirements.
+
+## Small patches and evidence-first forms
+
+Do not rewrite an entire shared flow to fix one failed function. Read its callers and current code first, change the smallest evidenced function/selector, and review the diff for unrelated changes. Validate in order: syntax/static gate → changed pure helper → observed locator uniqueness/actionability → that function in the original safe debug context → affected callers → independently scoped full case. Preserve old evidence and source hashes; re-check the new version before a path_validated claim. Never re-enter an unknown write just to validate a patch.
+
+Before writing form selectors, obtain the form's ancestor/container chain and **all** visible candidate interactive nodes from Scout, including anchors without a button role. Button-only scanning is incomplete. Use [form-candidates.js](form-candidates.js) through Scout app.exec in authoring; it returns one bounded node per page with offset/next_offset/total and up to five ancestors, never input values or href query secrets. Iterate every page until next_offset == total, freeze the observed form state, and validate uniqueness/actionability before tapping. It redacts identities, not a general-purpose secret detector; do not add raw form text/values. Reusable formal locators still require source-linked Scout transition evidence, not this structural dump alone.

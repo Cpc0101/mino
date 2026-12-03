@@ -1,7 +1,5 @@
 ## Steps and verdicts
 
-[中文参考](guide-steps-and-verdicts-zh.md). English is the maintained agent reference.
-
 nexus is the retained script API name; prep/do/check/note persist on Scout, account leasing uses Nexus. Business scopes map source behavior; locator comparison/screenshots/models/waits/debugging are diagnostics. note is a fact, not a defect/assertion.
 
 Debug fragments do not require complete source coverage; formal case_run verification/regression does. Changing RUN_PURPOSE alone does not convert formal execution to debugging. Preserve repair attempts separately from prior failures.

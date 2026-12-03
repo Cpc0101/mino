@@ -5,7 +5,7 @@ description: Statically check MinoScout business test scripts using mino-scout c
 
 # Check test scripts
 
-[中文翻译](SKILL-zh.md). Follow [delivery/Git](../mino/references/delivery-and-git.md) for each script batch: check, selective commit/push, verify full remote SHA, and report actual phase outcomes. Read [feedback-driven review](../mino/references/feedback-driven-review.md) for page-only assertions/full-set gaps.
+Follow [delivery/Git](../mino/references/delivery-and-git.md) for each script batch: check, selective commit/push, verify full remote SHA, and report actual phase outcomes. Read [feedback-driven review](../mino/references/feedback-driven-review.md) for page-only assertions/full-set gaps.
 
 The only static checker is Scout's `mino-scout check`; case_isolation is a finding type, not an independent bundled Python checker. Debug fragments require syntax but not commit/full-source mapping/business assertions; complete formal cases still require the following gates. Never add empty assertions to make drafts pass.
 

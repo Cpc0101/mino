@@ -1,7 +1,5 @@
 ## Reuse the correct task phases
 
-[中文参考](guide-reuse-the-correct-task-phases-zh.md). English is the maintained agent reference.
-
 | Situation | Route | Do not |
 |---|---|---|
 | Locked cases, implemented scripts, execute/reuse request | Recover original `workflow_id`, then `case_run` | Source reread, bootstrap/draft/init, analysis/design/authoring |
@@ -21,7 +19,7 @@ Plans reflect actual work, not six mandatory phases. Execute-only uses `intent="
 
 For a missing binding, distinguish unknown implementation, existing scripts needing association, and proven unimplemented units. Inspect only the original task/workflow summary, bounded work_package/coverage, and the authorized repository or published mapping at the known revision for the locked case IDs. Restore a proven association with supported binding APIs; do not infer absence from a missing ID or one empty checkout. Preserve source snapshot, expected_units, source order, targets and inputs. Record checked evidence and the specific unavailable binding/capability; keep dependent units non-final and continue independent authorized work. Only genuinely unavailable prerequisites justify stopping that path. If the user strictly forbids authoring and scripts are proven missing, report the gap; do not silently expand intent. If authoring is already authorized, route those units to write-test-cases, not another clarification or an execute-only dead end.
 
-An execution preview labeled blocked with recovery.required_action=inspect_existing_repo/verify_source_identity/classify_source_mismatch is actionable preparation, not an external blocker. In an active current-turn marker bound to that workflow, the first Stop must continue to the concrete inspection/source comparison, not immediately exit or simply reread the same preview. Preserve unknown-write IDs and reconcile before writes. Unchanged previews do not reset stagnation; exhausted no-progress/call/text/time budgets produce a non-final checkpoint with checked evidence and an unblock condition. Real unresolved writes, account decisions, auth dependencies, pause/terminal state, a detached/expired marker or another workflow still allow stopping; never auto-activate from read-only responses.
+An execution preview labeled blocked with recovery.required_action=inspect_existing_repo/verify_source_identity/classify_source_mismatch is actionable preparation, not an external blocker. In an active current-turn marker bound to that workflow, the first Stop must continue to the concrete inspection/source comparison, not immediately exit or simply reread the same preview. Preserve unknown-write IDs and reconcile before writes. Unchanged previews do not reset stagnation; exhausted no-progress safeguards produce a non-final checkpoint with checked evidence and an unblock condition. Real unresolved writes, account decisions, auth dependencies, pause/terminal state, a detached/expired marker or another workflow still allow stopping; never auto-activate from read-only responses.
 
 ## Match the current source, not a title
 

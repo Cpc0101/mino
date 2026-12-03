@@ -1,7 +1,5 @@
 ## App capabilities
 
-[中文参考](guide-app-capabilities-zh.md). English is the maintained agent reference.
-
 Use actual installed capabilities; unsupported calls return declined, not authorization to bypass.
 
 | Methods | Android | iOS | Web | mac | win |

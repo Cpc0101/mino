@@ -1,7 +1,5 @@
 ## Dispatch and follow-up
 
-[中文参考](guide-dispatch-and-follow-up-zh.md). English is the maintained agent reference.
-
 1. Distinguish local host from device-owning Scout. Local status/probe uses CLI; remote nodes use actual MCP facts. record_api_version=1 is needed for new records; missing capability follows consented node upgrade, not inferred support.
 2. repo_apps_get confirms app/revision. Identity-sync gaps use repo-config; missing repository uses onboarding gate 5 repository binding, not new unrelated Git.
 3. device_list with app_id/env_profile/required env_surface gets fresh current-account devices. Select executable=true/platform-compatible targets. Report status/busy_task_id/blocking_code/blocked_reason/platform/model/node_name. Respect specified device; unresolved multiple targets need a concrete choice. Web lane capacity is runtime-returned, not hardcoded four slots/empty busy_task_id assumptions. All busy means report owners, not preempt. Isolated resources follow recovery below.

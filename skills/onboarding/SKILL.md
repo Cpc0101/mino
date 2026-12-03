@@ -5,7 +5,7 @@ description: Set up Mino registration/OAuth, consented persistent routing and Sc
 
 # Onboarding gates
 
-[中文翻译](SKILL-zh.md). Goal: local Scout online, MCP available, project bound to script Git, apps synchronized. Report each gate's factual outcome/next step briefly. Local Scout uses CLI, cloud control plane MCP, repositories Git.
+Goal: local Scout online, MCP available, project bound to script Git, apps synchronized. Report each gate's factual outcome/next step briefly. Local Scout uses CLI, cloud control plane MCP, repositories Git.
 
 | Action | Actor |
 |---|---|

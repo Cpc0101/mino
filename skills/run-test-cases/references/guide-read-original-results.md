@@ -1,7 +1,5 @@
 ## Read original results
 
-[中文参考](guide-read-original-results-zh.md). English is the maintained agent reference.
-
 - task_get: status/cases/pass_rate/resource_isolated.
 - session_record: live summary/sealed test_report. Use content/events, not report-page screenshots except requested layout review. Read visual evidence only when source requires it or structured facts are insufficient.
 - session_events: items seq/ts/type/payload, next_seq/high_watermark/has_more/sealed; node enter/leave, tool call/result, assertion/result. Link source_ref/source_hash/step_id/observation_id/artifact_id. Use actual schema/legacy compatibility.

@@ -5,7 +5,7 @@ description: Route explicit Mino QA requests to case analysis, test-script autho
 
 # Mino: progressive entry
 
-English is the maintained agent entry; [中文参考](SKILL-zh.md) is not an additional skill. Reply in the user's language; preserve source text and API literals.
+Reply in the user's language; preserve source text and API literals.
 
 ## Route only the current request
 
@@ -43,7 +43,7 @@ Execute-only reuses locked workflow/source/revision and existing request/task/at
 
 Start with task summary, wait by the returned version, fetch filtered pages only after changes, and inspect original evidence only when needed. No-change waits do not justify another workflow/source/guide read. Use batch summaries, actionable findings, and report links alongside required immediate formal receipts, deduplicated by receipt_id. A testing_plan board does not replace those receipts. Never dispatch truncated manifests or replay unknown writes. Honor rate-limit hints.
 
-Hooks unwrap `tool_invoke` to apply the same execute-only protections. Continuation has independent call/text/time budgets; text characters are not billed tokens. Budget exhaustion keeps the workflow and requires a non-final checkpoint, never PASS/completed. Only an explicit human resume resets the budget. Hooks cannot silently wake an external client.
+Hooks unwrap `tool_invoke` to apply the same execute-only protections. Cumulative tool calls, input/output text characters and elapsed time are observability metrics, not hard-stop budgets or measurements of the active model context. Keep context small with bounded reads, cached schemas and compaction recovery. Real blockers and no-progress safeguards still require a non-final checkpoint, never PASS/completed. Hooks cannot silently wake an external client.
 
 Read [turn-scoped guard](references/guide-persistent-routing-and-optional-turn-scoped-guard.md) only when installing/activating/repairing hooks; [delivery and Git](references/delivery-and-git.md) when editing/publishing scripts; [assets](references/test-assets.md) for a concrete data gap; [workflow ledger](references/workflow-ledger.md) for investigation budgets. Do not preload these references.
 
@@ -59,6 +59,6 @@ Observe startup delay at two minutes and no evidence-backed progress at five min
 
 Fast startup still performs mandatory checks and locks the full source scope. Evaluate only the first pending case's prerequisites before broader preparation. Existing same-task execution skips repeated source/design/preflight/catalog discovery. Optional version maintenance must not become a required dependency; readiness-only output marks maintenance and MCP as unchecked, not up to date. First-session full preflight remains required by routing.
 
-Automatic dispatch recovery retains up to 32 original request receipts in agent_context.checkpoint.agent_dispatches (request IDs, code/workspace hashes, fixed revision when supplied). Unknown transport results remain unknown; do not create a replacement request. Resume by reading the original receipt using the actual tool schema. Only a matching task view with explicit execution_pending updates waiting/terminal state. Terminal is not evidence or PASS. A formal `case_run` whose response was unknown and which has no original task_id exposes `original_task_receipt_missing`; the verified MCP surface has no supported lookup keyed only by that `client_request_id`, so report the gap and obtain the original admission receipt instead of hand-calling Nexus or inventing a query. agent_dispatch_capacity_exhausted means stop new writes and reconcile original requests; unresolved receipts are never evicted.
+Automatic dispatch recovery retains up to 32 original request receipts in agent_context.checkpoint.agent_dispatches (request IDs, code/workspace hashes, fixed revision when supplied). Unknown transport results remain unknown; do not create a replacement request. Resume by reading the original receipt using the actual tool schema. Only a matching task view with explicit execution_pending updates waiting/terminal state. Terminal is not evidence or PASS. If the formal task ID is missing, discover `task_admission` and look up the original `client_request_id` read-only, then read `task_snapshot`. A missing result or older server without this tool leaves the request unknown; never replay it. agent_dispatch_capacity_exhausted means stop new writes and reconcile original requests; unresolved receipts are never evicted.
 
 For unknown-write states, scoped fences and original-request recovery, read [execution recovery](references/guide-agent-write-recovery.md).

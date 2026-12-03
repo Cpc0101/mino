@@ -5,7 +5,7 @@ description: "Configure an already-bound Mino test-script repository: config.yam
 
 # Test-script repository configuration
 
-[中文翻译](SKILL-zh.md). Follow [delivery/Git](../mino/references/delivery-and-git.md); check, selectively commit/push, verify remote SHA, and report real phase outcomes. For API/matrices/page assets/Allure/defects read [testing extensions](../mino/references/testing-extensions.md), using only deployed executor capabilities.
+Follow [delivery/Git](../mino/references/delivery-and-git.md); check, selectively commit/push, verify remote SHA, and report real phase outcomes. For API/matrices/page assets/Allure/defects read [testing extensions](../mino/references/testing-extensions.md), using only deployed executor capabilities.
 
 project_list.repo_url identifies the script Git repository. Formal case_run has Scout check out a fixed revision into task/attempt execution workspace; Nexus stores URL/branch/SHA/app metadata, not files. Local debug_case binds authoring workspace without checkout/commit, reloads pages/flows, and retains state. Generated data stays in execution output. Identity/environment config changes require a new debug session.
 

@@ -1,7 +1,5 @@
 # Agent execution outcome recovery
 
-[中文翻译](guide-agent-write-recovery-zh.md).
-
 ## Component ownership
 
 Agent hooks/scripts own startup policy, schema reuse, compact checkpoints and next-action decisions. Nexus owns authenticated dispatch/admission and forwards original Scout record reads. Scout owns durable execution receipts, idempotent debug requests, command state and UI evidence. An Agent checkpoint never replaces authoritative execution records.
@@ -24,10 +22,16 @@ States describe execution, not business verdicts:
 2. Use recovery_actions, checking the current tool schema. For debug writes, debug_case_status receives the original session_id and client_request_id. Wait on that same command using debug_case_wait and its returned version when appropriate. Do not infer command completion from an idle/closed session or a missing command.
 3. Only a matching session and command.request_id with queued/running/completed resolves a debug unknown. A timeout, offline record, foreign command or command=null leaves it unresolved. Terminal reads do not regress on stale queued results.
 4. Read original session_events/assertions/artifacts before a business verdict. Receipt recovery is not a test pass.
-5. Without a formal task_id, expose original_task_receipt_missing. The verified MCP surface has no supported original-formal-request lookup keyed only by `client_request_id`; do not hand-call Nexus HTTP, invent a query, or replay case_run. Recovery needs the original task_id or an operator-provided admission receipt, and this adapter does not automatically resolve that gap.
+5. Without a formal task_id, discover `task_admission` and read the original `client_request_id`. On a matching admitted receipt, read the original task with `task_snapshot`. A missing receipt or an older server without the tool does not prove the write did not happen; report this gap without replay.
 
 ## Scoped fence
 
 While a debug execution is unknown, the client hook denies execute/reset for that same debug session and new formal case_run in the active workflow. An unknown formal write denies new case_run. Original status/wait/evidence reads and ordinary local edits remain allowed; a different explicit debug session is not blocked by this new fence. Other workflow/budget guards may still apply.
 
 Local checkpoints keep retry_same_probe=false while any unresolved write exists. This is a conservative recommendation against dispatching another probe, not a ban on read-only recovery. Hook support is client-dependent and is not a server-side guarantee. No automatic deadline clears unknown or cancels an executing command.
+
+## Authentication-worker backoff
+
+`503 mcp_auth_unavailable` is a transient authentication-worker deadline/overload response, not proof that OAuth credentials expired. The observed error envelope declares retryable=true and operation_started=false. The current server source sets HTTP Retry-After: 2, bounds the auth pool to four workers and gives individual auth lookups a ten-second deadline; those implementation settings are not independently measured live worker metrics. The code identifies that class of failure, not the live cause of any particular incident; worker metrics and the original server trace are needed to distinguish load from a slow token/database lookup.
+
+Honor the actual Retry-After header (seconds or HTTP date) and any returned server wait hint; do not shorten it. If the client hides headers, use bounded exponential delays 2, 4, 8, 16, 30 seconds with nonnegative jitter, at most five retries or two minutes total per incident, then report unavailable with the original call/error. This is client policy, not a claim that the server supplied those increasing values. Only a response explicitly stating operation_started=false permits retry of that unchanged call. Read-only calls can be retried under the bound; a write with absent/malformed operation_started or any ambiguous response remains unknown and is recovered read-only using its original identities. Never switch OAuth servers, request IDs, scopes, accounts or ports to bypass the failure. 401/auth_required follows onboarding repair, not this 503 policy.

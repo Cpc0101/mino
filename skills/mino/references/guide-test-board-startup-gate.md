@@ -1,7 +1,5 @@
 ## Test-board startup gate
 
-[中文参考](guide-test-board-startup-gate-zh.md). English is the maintained agent reference.
-
 For a multi-step testing task, declare the real `activity_plan`. Execute-only work normally uses `preparation → verification → report` and `intent="execute_only"`, not analysis. Call `agent_task_start(task_id,title,project_id,scope,environment,activity_plan,intent)`. In the **next visible progress message (commentary, not final_answer)**, send the entire returned `startup_message` with a clickable `board_url`; do not defer it until completion. **Continue in the same turn:** immediately call `agent_task_event` with `startup_delivered=true`, a summary containing the original board URL and current action, the actual `phase`, and a concrete `next_action`; then establish/recover the current task's verified workflow binding and perform the next authorized preparation/execution action. Registration or announcement alone never completes the user's task. This proves sending, not user readership. Missing delivery, business task ID, invalid standalone binding, or an ended task prevents testing entry; do not repeatedly retry or switch tools to bypass it.
 
 ### Non-interactive exec and compatible model transports
@@ -17,7 +15,6 @@ Reuse one `agent_task_id`. After compaction/resumption, `agent_task_get` recover
 For genuinely empty case sources: bootstrap → draft → write/publish manual cases → read back → init/lock. Debug execution and formal execution require a locked workflow. Independent read-only calls are diagnostics, not whole-task progress.
 
 This skill selects routes and startup gates; the specialized skills handle authoring, checks, and execution. For continued debugging, account conflicts, authentication, or OTP, read [session/authentication](../../write-test-cases/references/session-authentication.md). A chat is not an execution session; workflow resumption does not prove old sessions stopped, resources were released, or browser authentication survived.
-
 
 For NEW explicit QA with current trusted hooks, explicitly arm `install_codex_guard.py --activate-startup-session <real-session-id> --profile testing|execute-only` before preflight/registration. Startup-only activation does not claim a workflow, dispatch or resume old tasks. Genuine preflight blockers use `--checkpoint-startup-session` with reason/next-action/evidence and the exact non-final receipt; optional maintenance or unrelated missing history are not blockers. After verifying the current owned workflow, explicitly promote through --activate-session. Startup protection remains until phase, binding and actual accepted progression exist, then hands over to the unfinished-workflow guard.
 

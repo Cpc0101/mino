@@ -42,7 +42,7 @@ def main():
             assert not stop.stdout.strip()
 
     tests = source.parent / 'tests'
-    for pattern in ('test_progressive_context.py', 'test_bilingual_docs.py'):
+    for pattern in ('test_progressive_context.py', 'test_skill_docs.py'):
         subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', str(tests), '-p', pattern], check=True)
     print('PASS: current-source routing, detached guards, audited same-task profile sync and recovery regressions (temporary installs only)')
 

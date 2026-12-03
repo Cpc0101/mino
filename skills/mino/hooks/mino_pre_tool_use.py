@@ -97,66 +97,6 @@ def execute_only_violation(payload: dict, state: dict) -> bool:
     return False
 
 
-def repeated_discovery(payload: dict, state: dict) -> bool:
-    if continuation.completed_discovery(payload):
-        return True
-    identity = continuation.discovery_identity(payload)
-    name, args = payload.get("tool_name"), payload.get("tool_input")
-    if not isinstance(args, dict):
-        return False
-    if name == 'mcp__mino__cli_capabilities':
-        category = 'source-contract:' + json.dumps(args, sort_keys=True, ensure_ascii=False)
-    elif name == 'mcp__mino__figma_read' and args.get('operation', 'index') == 'index':
-        category = 'design-index:' + json.dumps(args, sort_keys=True, ensure_ascii=False)
-    elif name == 'mcp__mino__cli_query' and args.get('plugin') == 'feishu':
-        command, options = args.get('command'), args.get('options') or {}
-        if not (isinstance(command, list) and any(x in ('help', 'schema', 'inspect', '--help') for x in command)
-                or isinstance(options, dict) and options.get('help') is True):
-            return False
-        category = ('feishu-command-discovery' if state.get('profile') == 'execute-only'
-                    else 'source-command:' + json.dumps(args, sort_keys=True, ensure_ascii=False))
-    elif identity:
-        category = identity
-    elif state.get('profile') != 'execute-only':
-        return False
-    elif name == "mcp__mino__agent_guide":
-        category = "guide:" + repr(args.get("detail"))
-    elif name == "mcp__mino__tool_search":
-        category = "tool-schema:" + json.dumps(args, sort_keys=True, ensure_ascii=False)
-    elif name in LOCAL_TOOLS:
-        command = args.get("cmd", args.get("command", ""))
-        if not isinstance(command, str) or not (
-            re.match(r"^\s*(?:rg|find|grep|git grep)\s", command)
-            or re.match(r"^\s*python3?\s+\S*check_updates\.py(?:\s|$)", command)
-        ):
-            return False
-        category = "local-read:" + json.dumps(args, sort_keys=True, ensure_ascii=False)
-    else:
-        return False
-    key = continuation.session_key(payload.get("session_id"))
-    if not key:
-        return False
-    path = continuation.hooks_dir() / "mino-test-runs" / f"{key}.discovery.json"
-    now = time.time()
-    window = 300
-    recent = {k: [t for t in v if now - window <= t <= now]
-              for k, v in continuation.read_json(path).items()
-              if isinstance(v, list) and all(type(t) in {float, int} for t in v)}
-    recent = {k: v for k, v in recent.items() if v}
-    digest = hashlib.sha256(category.encode()).hexdigest()
-    attempts = recent.get(digest, [])
-    if len(attempts) >= 3:
-        return True
-    if len(recent) >= 128 and digest not in recent:
-        return False
-    recent[digest] = [*attempts, now]
-    try:
-        continuation.atomic_write(path, recent)
-    except OSError:
-        return False
-    return False
-
-
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -181,26 +121,44 @@ def handle(payload: dict) -> int:
     if state is None:
         return 0
     tool_name = str(payload.get("tool_name") or "")
-    budget = continuation.budget_note(continuation.read_ledger(payload.get("session_id")))
     reporting = tool_name in {"mcp__mino__agent_task_event", "mcp__mino__agent_task_get", "mcp__mino__agent_task_question",
                               "mcp__mino__agent_task_reconfigure", "mcp__mino__agent_task_unlink"}
     if tool_name == "mcp__mino__agent_workflow_report":
         reporting = isinstance(payload.get("tool_input"), dict) and payload["tool_input"].get("final") is False
+    if tool_name == "mcp__mino__agent_workflow_execution":
+        args = payload.get("tool_input")
+        action = args.get("execution") if isinstance(args, dict) else None
+        reporting = isinstance(action, dict) and action.get("action") in {
+            "adjust_budget", "pause", "resume", "cancel", "query",
+        }
     ledger = continuation.read_ledger(payload.get("session_id"))
     checkpoint_open = ledger.get("stop_checkpoint", {}).get("status") in {"requested", "unconfirmed", "confirmed"}
     hard_blocked = bool(ledger.get("blocked") or ledger.get("paused") or ledger.get("external_blocked")
                         or ledger.get("unresolved_writes") or ledger.get("unknown_writes"))
-    read_only_recovery = tool_name in {"mcp__mino__agent_workflow_get", "mcp__mino__task_get",
-        "mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__case_sheet_reconcile"}
+    read_only_recovery = tool_name in {
+        "mcp__mino__agent_workflow_get", "mcp__mino__agent_workflow_list",
+        "mcp__mino__agent_workflow_sheet_output_get", "mcp__mino__agent_workflow_sheet_output_preview",
+        "mcp__mino__agent_guide", "mcp__mino__tool_search", "mcp__mino__agent_task_list",
+        "mcp__mino__task_admission", "mcp__mino__task_get", "mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__task_report",
+        "mcp__mino__task_list", "mcp__mino__task_resource_recovery_preview",
+        "mcp__mino__case_sheet_reconcile", "mcp__mino__debug_case_status", "mcp__mino__debug_case_wait",
+        "mcp__mino__session_artifact", "mcp__mino__session_events", "mcp__mino__session_list",
+        "mcp__mino__session_record", "mcp__mino__session_screenshot", "mcp__mino__session_network",
+    }
     unknown_note = continuation.agent_unknown_write_note(ledger, payload)
-    blocked_budget = ((bool(budget or checkpoint_open) and not reporting)
-                      or (hard_blocked and not (reporting or read_only_recovery)))
+    if tool_name in continuation.DISPATCH_TOOLS:
+        dispatches = ledger.get("agent_dispatches", [])
+        if len(dispatches) >= 32 and not any(
+                row.get("state") in {"terminal", "rejected"} for row in dispatches):
+            unknown_note = ("Mino original dispatch ledger is full. Read original admissions and task receipts "
+                            "before dispatching; unresolved requests must not be evicted.")
+    blocked_checkpoint = (tool_name.startswith("mcp__mino__") and (checkpoint_open or hard_blocked)
+                          and not (reporting or read_only_recovery))
     blocked_ui = tool_name.startswith(BLOCKED_PREFIXES) or tool_name in BLOCKED_EXACT
     blocked_browser = tool_name.startswith(NODE_REPL_PREFIX) and browser_automation(payload)
     blocked_environment = local_nexus_discovery(payload)
     blocked_redesign = execute_only_violation(payload, state)
-    blocked_discovery = not (blocked_ui or blocked_browser or blocked_environment or blocked_redesign) and repeated_discovery(payload, state)
-    if blocked_ui or blocked_browser or blocked_environment or blocked_redesign or blocked_discovery or blocked_budget or unknown_note:
+    if blocked_ui or blocked_browser or blocked_environment or blocked_redesign or blocked_checkpoint or unknown_note:
         reason = (
             "Mino target UI work must use Mino MCP debug_case/debug_case_execute "
             "for local authoring, or case_run for formal execution, routed to Mino Scout. "
@@ -208,17 +166,12 @@ def handle(payload: dict) -> int:
             "Do not bypass this guard through shell commands or another automation tool. "
             "Call agent_guide and use Scout; deactivate this session guard when the user switches to a non-testing task."
         )
-        if blocked_budget:
-            reason = (budget or "Mino blocked/non-final checkpoint handoff; no new business actions.") + " Preserve original task/workflow IDs and deliver agent_workflow_report(final=false); do not mark completed. Explicit human resume resets the turn budget."
+        if blocked_checkpoint:
+            reason = ("Mino blocked/non-final checkpoint handoff; no new business actions. "
+                      "Preserve original task/workflow IDs and deliver agent_workflow_report(final=false); "
+                      "do not mark completed. Read original status and receipts; resume explicitly or after verified state progression.")
         if unknown_note:
             reason = unknown_note
-        if blocked_discovery:
-            cached_reason = continuation.discovery_reuse_message(payload) if continuation.completed_discovery(payload) else ""
-            reason = (
-                "Mino source/tool discovery budget exhausted. Use the existing execution checkpoint or "
-                "report which binding, source range, or UI fact is missing. Do not retry with cosmetic argument "
-                "changes, scan unrelated paths, or restart preflight." + cached_reason
-            )
         if blocked_redesign:
             reason = (
                 "This session is configured execute-only; the marker is not proof that scripts exist. "
@@ -247,14 +200,22 @@ def handle(payload: dict) -> int:
         }, ensure_ascii=False))
     else:
         continuation.record_dispatch_intent(payload["session_id"], payload)
-        if not reporting:
-            note = continuation.agent_watchdog_note(ledger)
-            if note and time.time() - ledger.get("last_watchdog_notice_at", 0) >= 60:
+        note = ""
+        if continuation.completed_discovery(payload):
+            note = ("[Mino cache] This discovery already succeeded. Prefer the exact cached result "
+                    "via agent_context.py cache; refresh when scope or evidence has changed.")
+        elif not reporting:
+            watchdog = continuation.agent_watchdog_note(ledger)
+            if watchdog and time.time() - ledger.get("last_watchdog_notice_at", 0) >= 60:
+                # Dispatch intent may have updated the ledger since the preflight read.
+                ledger = continuation.read_ledger(payload["session_id"])
                 ledger["last_watchdog_notice_at"] = time.time()
                 continuation.write_ledger(payload["session_id"], ledger)
-                print(json.dumps({"hookSpecificOutput": {
-                    "hookEventName": "PreToolUse", "additionalContext": note,
-                }}, ensure_ascii=False))
+                note = watchdog
+        if note:
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "additionalContext": note,
+            }}, ensure_ascii=False))
     return 0
 
 

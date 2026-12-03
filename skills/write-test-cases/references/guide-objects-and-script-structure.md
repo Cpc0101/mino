@@ -1,7 +1,5 @@
 ## Objects and script structure
 
-[中文参考](guide-objects-and-script-structure-zh.md). English is the maintained agent reference.
-
 Device actions belong on app, not case:
 
 ```python

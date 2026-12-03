@@ -5,7 +5,7 @@ description: Analyze existing manual test cases into automatable preconditions, 
 
 # Analyze existing cases
 
-[中文翻译](SKILL-zh.md). Respond in the user's language; retain source text and UI literals.
+Respond in the user's language; retain source text and UI literals.
 
 Read [feedback-driven review](../mino/references/feedback-driven-review.md) when reviewing negative-action triggers or missing batch coverage, and [execution discipline](../mino/references/execution-discipline.md) for testing. Investigate/ask about gaps immediately; do not invent accounts/change source expectations. Formal terminal receipts are visible; debugging/preparation is not PASS.
 
@@ -72,3 +72,7 @@ Screenshots/titles/static checks alone are not complete testing. Preserve blocke
 For multi-round work, use [workflow ledger](../mino/references/workflow-ledger.md) via Nexus MCP to track analysis/authoring/preparation/verification separately. Record concrete repeated/source gaps; analysis completion is not path/expectation verification.
 
 Separate source prerequisites, required data, tested behavior, and auxiliary labels. Missing asset inventory does not add inventory/label approval gates. Track data producers/consumers/runtime references and cross-page/app relationships. Prepare within authorization; repository scripts execute explicit operations, not autonomous replenishment policies. Analysis-only requests do not run cases.
+
+## Source authority for conflicting expectations
+
+Apply [source authority](../product-context/references/source-authority.md) before treating a source disagreement as a blocker. Functional logic: confirmed chat > PRD > technical > Figma > cases. UI interaction: confirmed chat > Figma > PRD > technical > cases. Preserve the decision audit; same-rank conflicts need explicit replacement evidence, not timestamps or runtime behavior. Only unresolved decisions block dependent cases. Frozen source/revision changes use the supported change mechanism, not silent baseline edits.

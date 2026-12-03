@@ -422,6 +422,21 @@ class ProgressiveContextTests(unittest.TestCase):
         self.assertIn('task_wait', stop['reason'])
         self.assertNotIn('Read agent_workflow_get', stop['reason'])
 
+    def test_original_task_long_polls_do_not_trigger_stagnation(self):
+        self.execution()
+        args = {'task_id': 'task', 'after_version': 'v1', 'timeout_sec': 20}
+        view = {'task_id': 'task', 'version': 'v1', 'execution_pending': True, 'wait_timed_out': True}
+        for _ in range(4):
+            self.assertNotIn('mino_checkpoint', self.run_hook('mino_stop_continue.py')['reason'])
+            self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__task_wait',
+                          tool_input=args, tool_response=view)
+            self.assertEqual(self.ledger()['stagnant_continuations'], 0)
+        for _ in range(2):
+            self.run_hook('mino_stop_continue.py')
+            self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__task_wait',
+                          tool_input={**args, 'timeout_sec': 0}, tool_response=view)
+        self.assertIn('still pending', self.run_hook('mino_stop_continue.py')['reason'])
+
     def recovery_preview(self, reason='script_binding_missing', action='inspect_existing_repo', **extra):
         query = {'workflow_id': 'wf', 'section': 'execution', 'case_order': 'source_desc'}
         view = {'workflow_id': 'wf', 'case_order': 'source_desc', 'next_action': {
@@ -455,7 +470,7 @@ class ProgressiveContextTests(unittest.TestCase):
                 self.assertEqual(self.ledger()['client_request_id'], 'unknown-dispatch')
                 self.assertEqual(self.ledger()['writeback_request_id'], 'unknown-write')
 
-    def test_recovery_obeys_budgets_real_blockers_and_turn_binding(self):
+    def test_recovery_ignores_cumulative_metrics_but_obeys_real_blockers_and_turn_binding(self):
         self.recovery_preview()
         for updates in ({'tool_calls': 200}, {'tool_text_chars': 250000}, {'budget_started_at': 1}):
             ledger = self.ledger()
@@ -463,7 +478,12 @@ class ProgressiveContextTests(unittest.TestCase):
             ledger.update(updates)
             ledger.pop('stop_checkpoint', None)
             self.ledger_path.write_text(json.dumps(ledger))
-            self.assertIn('non-final checkpoint', self.run_hook('mino_stop_continue.py')['reason'])
+            stop = self.run_hook('mino_stop_continue.py')
+            self.assertIn('required_action=inspect_existing_repo', stop['reason'])
+            self.assertNotIn('mino_checkpoint', stop['reason'])
+            ledger = self.ledger()
+            ledger.update(continuations=0, stagnant_continuations=0)
+            self.ledger_path.write_text(json.dumps(ledger))
         self.run_hook('mino_user_prompt_submit.py', prompt='修复技能源码，不跑QA')
         self.assertEqual(self.run_hook('mino_stop_continue.py'), {})
 
@@ -509,15 +529,15 @@ class ProgressiveContextTests(unittest.TestCase):
         self.assertTrue(self.ledger()['blocked'])
         self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
 
-    def test_budget_survives_progress_and_blocks_more_discovery(self):
+    def test_large_tool_response_keeps_metrics_without_blocking_progress(self):
         self.execution()
         self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__task_get', tool_input={}, tool_response='x' * 250001)
         self.execution()
         self.assertGreater(self.ledger()['tool_text_chars'], 250000)
         stop = self.run_hook('mino_stop_continue.py')
-        self.assertIn('context budget', stop['reason'])
-        blocked = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__tool_search', tool_input={'query': 'case'})
-        self.assertEqual(blocked['hookSpecificOutput']['permissionDecision'], 'deny')
+        self.assertNotIn('mino_checkpoint', stop['reason'])
+        allowed_search = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__tool_search', tool_input={'query': 'case'})
+        self.assertEqual(allowed_search, {})
         allowed = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__tool_invoke', tool_input={'name': 'agent_workflow_report', 'arguments': {'final': False}})
         self.assertEqual(allowed, {})
         guard.set_session(self.hooks, 'fixture', True)
@@ -547,21 +567,26 @@ class ProgressiveContextTests(unittest.TestCase):
         self.assertEqual(self.ledger()['execution_query']['case_order'], 'source_desc')
         self.assertEqual(self.run_hook('mino_stop_continue.py')['decision'], 'block')
 
-    def test_time_and_call_limits_allow_only_non_final_reporting(self):
+    def test_cumulative_metrics_do_not_block_tools_or_force_handoff(self):
         self.execution()
-        for updates, label in [({'tool_calls': 200}, 'context budget'),
-                               ({'tool_calls': 0, 'budget_started_at': 1}, 'time budget')]:
-            ledger = self.ledger()
-            ledger.update(updates)
-            ledger.pop('stop_checkpoint', None)
-            self.ledger_path.write_text(json.dumps(ledger))
-            self.assertIn(label, self.run_hook('mino_stop_continue.py')['reason'])
-            denied = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__case_run', tool_input={})
-            self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
-            final = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__agent_workflow_report', tool_input={'final': True})
-            self.assertEqual(final['hookSpecificOutput']['permissionDecision'], 'deny')
-            self.assertEqual(self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__agent_workflow_report', tool_input={'final': False}), {})
-            self.assertEqual(self.ledger()['workflow_id'], 'wf')
+        for updates in ({'tool_calls': 10000}, {'tool_text_chars': 10000000},
+                        {'budget_started_at': 1}):
+            with self.subTest(updates=updates):
+                ledger = self.ledger()
+                ledger.update(updates, continuations=0, stagnant_continuations=0)
+                self.ledger_path.write_text(json.dumps(ledger))
+                stop = self.run_hook('mino_stop_continue.py')
+                self.assertEqual(stop['decision'], 'block')
+                self.assertNotIn('mino_checkpoint', stop['reason'])
+                for name in ('mcp__mino__case_run', 'mcp__mino__task_get', 'Bash'):
+                    args = {'client_request_id': 'metrics-' + next(iter(updates))}
+                    self.assertEqual(self.run_hook('mino_pre_tool_use.py',
+                                                   tool_name=name, tool_input=args), {}, name)
+                    if name == 'mcp__mino__case_run':
+                        self.run_hook('mino_post_tool_use.py', tool_name=name, tool_input=args,
+                                      tool_response={'ok': True, 'task_id': 'metrics-task',
+                                                     'client_request_id': args['client_request_id']})
+                self.assertEqual(self.ledger()['workflow_id'], 'wf')
 
     def test_task_wait_response_cannot_switch_original_task(self):
         self.execution()
@@ -577,30 +602,68 @@ class ProgressiveContextTests(unittest.TestCase):
         self.assertLess(self.ledger()['tool_text_chars'], 10000)
         self.assertNotIn('tokens', self.ledger())
 
-    def test_explicit_resume_resets_discovery_but_active_renewal_does_not(self):
-        payload = {'tool_name': 'mcp__mino__tool_search', 'tool_input': {'name': 'case_run'}}
-        for _ in range(3):
-            self.assertEqual(self.run_hook('mino_pre_tool_use.py', **payload), {})
-        guard.set_session(self.hooks, 'fixture', True)
-        self.assertEqual(self.run_hook('mino_pre_tool_use.py', **payload)['hookSpecificOutput']['permissionDecision'], 'deny')
-        self.run_hook('mino_user_prompt_submit.py', prompt='继续原来的测试')
-        guard.set_session(self.hooks, 'fixture', True)
-        self.assertEqual(self.run_hook('mino_pre_tool_use.py', **payload), {})
+    def test_repeated_discovery_prefers_cache_without_denying_refresh(self):
+        args = {'name': 'case_run'}
+        for _ in range(5):
+            self.assertEqual(self.run_hook('mino_pre_tool_use.py',
+                tool_name='mcp__mino__tool_search', tool_input=args), {})
+        self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__tool_search',
+                      tool_input=args, tool_response={'ok': True, 'data': {'schema': {}}})
+        hint = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__tool_search',
+                             tool_input=args)['hookSpecificOutput']
+        self.assertNotIn('permissionDecision', hint)
+        self.assertIn('agent_context.py cache', hint['additionalContext'])
+        for _ in range(5):
+            self.assertEqual(self.run_hook('mino_pre_tool_use.py',
+                tool_name='Bash', tool_input={'command': 'rg TODO cases'}), {})
 
-    def test_repeated_exact_schema_discovery_is_bounded(self):
-        for _ in range(3):
-            self.assertEqual(self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__tool_search', tool_input={'name': 'case_run'}), {})
-        denied = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__tool_search', tool_input={'name': 'case_run'})
-        self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
-
-
-    def test_large_bounded_dispatch_retains_continuation(self):
+    def test_large_dispatch_retains_continuation(self):
         envelope = {'workflow_id': 'wf', 'state_token': 'dispatch', 'required': True}
-        reply = {'data': {'padding': 'x' * 100000, 'continuation': envelope}}
+        reply = {'data': {'padding': 'x' * 300000, 'continuation': envelope}}
         self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__case_run',
                       tool_response={'content': [{'type': 'text', 'text': json.dumps(reply)}]})
         self.assertTrue(self.ledger()['required'])
         self.assertEqual(self.ledger()['state_token'], 'dispatch')
+
+    def test_distinct_local_evidence_prevents_false_stagnation(self):
+        self.recovery_preview()
+        for index in range(3):
+            self.assertNotIn('mino_checkpoint', self.run_hook('mino_stop_continue.py')['reason'])
+            self.run_hook('mino_post_tool_use.py', tool_name='Bash', tool_input={'command': 'git diff --stat'},
+                          tool_response={'exit_code': 0, 'output': f'{index+1} files changed'})
+            self.assertEqual(self.ledger()['stagnant_continuations'], 0)
+        for _ in range(2):
+            self.run_hook('mino_stop_continue.py')
+            self.run_hook('mino_post_tool_use.py', tool_name='Bash', tool_input={'command': 'git diff --stat'},
+                          tool_response={'exit_code': 0, 'output': '3 files changed'})
+        self.assertIn('made no progress', self.run_hook('mino_stop_continue.py')['reason'])
+
+    def test_running_or_failed_local_command_does_not_reset_stagnation(self):
+        self.recovery_preview()
+        for response in ({'output': 'partial', 'session_id': 1},
+                         {'exit_code': 1, 'output': 'failed'},
+                         {'exit_code': 0, 'output': ''}):
+            ledger = self.ledger()
+            ledger['stagnant_continuations'] = 2
+            self.ledger_path.write_text(json.dumps(ledger))
+            self.run_hook('mino_post_tool_use.py', tool_name='Bash',
+                          tool_input={'command': 'git diff --stat'}, tool_response=response)
+            self.assertEqual(self.ledger()['stagnant_continuations'], 2)
+
+    def test_deep_json_local_output_does_not_crash_hook(self):
+        self.recovery_preview()
+        self.run_hook('mino_post_tool_use.py', tool_name='Bash',
+                      tool_input={'command': 'read fixture'},
+                      tool_response={'exit_code': 0, 'output': '[' * 1500 + '0' + ']' * 1500})
+        self.assertEqual(self.ledger()['stagnant_continuations'], 0)
+
+    def test_new_reason_with_known_recovery_action_stays_actionable(self):
+        self.recovery_preview(reason='new_script_mapping_gap')
+        self.assertFalse(self.ledger()['external_blocked'])
+        self.assertIn('required_action=inspect_existing_repo', self.run_hook('mino_stop_continue.py')['reason'])
+        self.recovery_preview(reason='new_script_mapping_gap', execution_state={'unresolved_write_count': 1})
+        self.assertTrue(self.ledger()['external_blocked'])
+        self.assertFalse(self.ledger()['recovery_action'])
 
 
 if __name__ == '__main__':

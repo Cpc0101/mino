@@ -1,7 +1,5 @@
 ## Classify the current request first
 
-[中文参考](guide-classify-the-current-request-first-zh.md). English is the maintained agent reference.
-
 Use the user's CURRENT goal, not the product name, available tools, number of steps, or a previous test task.
 
 Match the current source identity before reusing a workflow; same project/title or an old CSV is not proof of a Feishu source match. Only confirmed same-task reuse/resume with matching locked source and implemented fixed revision is execute-only. Manual completion and missing bindings are distinct from implementation. For audited mode correction, wrong-link demotion/unlink and new QA source locking, follow [source/asset routing](guide-reuse-the-correct-task-phases.md); never make case existence a universal source-read ban.

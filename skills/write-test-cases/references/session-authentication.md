@@ -1,6 +1,6 @@
 # Sessions, authentication, and one OTP request chain
 
-[中文翻译](session-authentication-zh.md). Read for explicit test resumes, leases, auth/login/OTP, and generated-job waits. These are behavioral gates, not claimed undeployed SDK/MCP capabilities. Use actual guide/schema; absent fields remain unknown. New user intent is classified before consulting old test sessions.
+Read for explicit test resumes, leases, auth/login/OTP, and generated-job waits. These are behavioral gates, not claimed undeployed SDK/MCP capabilities. Use actual guide/schema; absent fields remain unknown. New user intent is classified before consulting old test sessions.
 
 ## Execution identity first
 
@@ -85,3 +85,18 @@ If the original Scout is unavailable or evidence expired, retain the precise una
 ## Inputs/output isolation
 
 See [runtime data/flows](runtime-data-and-flows.md). Bind this request's identity/model/input hashes. Shared /tmp/old q_tag/latest paths/debug globals are not historical frozen input or current account proof.
+
+## Executable identity checks and private diagnostics
+
+Before any login, read the application's source-verified current-identity endpoint in the current Scout browser context. Hash the target and observed identity in memory using the same per-task HMAC key; do not persist that key with the hashes. Normalize identity only according to the documented application contract. A leased account/email variable is not current identity evidence.
+
+Use [authentication-checks.py](authentication-checks.py) as the pure gate template. It requires explicit callbacks, not guessed API paths or fields:
+
+1. Current target hash matches: retain the context; do not issue OTP/login again.
+2. A different authenticated identity is proven: verify no running/unknown write and the permitted context boundary, then supported Web `app.close(); app.launch()` (no saved-auth injection), or a source-verified visible logout. Re-read identity and require an explicit unauthenticated result before login. Do not guess `app.logout`, `clear_cookies`, or a reset option.
+3. Already unauthenticated: run exactly one authorized login/OTP chain.
+4. After submission, re-read identity and compare hashes. Wrong identity is `identity_mismatch`; an explicit auth refusal/logged-out response is `unauthenticated`; no identity API response within its bounded window is `api_timeout`. An available response with missing/unknown identity semantics is **identity_unverified**, not a fabricated timeout or logout. HTTP status and business code are separate facts.
+
+For login-under-test, the source determines the assertion. Otherwise an authentication prerequisite failure is BLOCKED/automation preparation, not a business FAIL. The helper raises `AuthenticationBlocked`; the caller maps it to the current supported `case.nexus.blocked(...)` with original evidence and scope. `read_identity` must implement its source-defined bounded read-only wait; the helper does not poll or retry writes.
+
+Use `note_identity(case, sample)` to emit only state/hash/HTTP status/business code. No email, username, password, OTP, bearer token, cookie, complete whoami payload, or credentials in `note`, stdout, JSON, screenshots exported by the Agent, or generated artifacts. Email is private too: hash it, including nested payloads and exception messages. Do not assume SDK secret-key redaction recognizes email. Keep source screenshot evidence on Scout with authorized access; do not rewrite original evidence. Do not upload the HMAC key. Old artifacts containing identities need an explicit retention/redaction action, not silent deletion.

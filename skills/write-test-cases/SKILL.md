@@ -5,7 +5,7 @@ description: Implement or repair existing manual QA cases as reusable MinoScout 
 
 # Author Scout test scripts progressively
 
-English is the maintained entry; [中文参考](SKILL-zh.md) is reference only. Preserve original case text/IDs and answer in the user's language.
+Preserve original case text/IDs and answer in the user's language.
 
 ## Scope first
 
@@ -35,3 +35,7 @@ Report batches and concrete gaps alongside required immediate formal receipts, d
 For new/changed requirements or missing page-entry knowledge, read [product context](../product-context/SKILL.md) before UI probing. For the selected Feishu/Figma operation use [tool knowledge](../tool-knowledge/SKILL.md); installed CLI contracts and frozen source versions are authoritative. Existing execute-only work never rereads these sources.
 
 Source/UI drift, mapping repair or stalled probes: read [source/runtime calibration](references/source-runtime-calibration.md). This does not activate a testing workflow for product development.
+
+## Source authority for conflicting expectations
+
+Apply [source authority](../product-context/references/source-authority.md) before treating a source disagreement as a blocker. Functional logic: confirmed chat > PRD > technical > Figma > cases. UI interaction: confirmed chat > Figma > PRD > technical > cases. Preserve the decision audit; same-rank conflicts need explicit replacement evidence, not timestamps or runtime behavior. Only unresolved decisions block dependent cases. Frozen source/revision changes use the supported change mechanism, not silent baseline edits.

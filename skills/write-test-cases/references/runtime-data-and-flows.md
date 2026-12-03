@@ -1,6 +1,6 @@
 # Explicit inputs, runtime object binding, and business flows
 
-[中文翻译](runtime-data-and-flows-zh.md). Agent alone chooses missing-data search/preparation/substitute/retry. Scripts execute explicit inputs, not get_or_create/automatic replenishment/account switching/error swallowing. Missing inputs return concrete gap/current observation; authorized preparation resumes with a new attempt.
+Agent alone chooses missing-data search/preparation/substitute/retry. Scripts execute explicit inputs, not get_or_create/automatic replenishment/account switching/error swallowing. Missing inputs return concrete gap/current observation; authorized preparation resumes with a new attempt.
 
 Record data requirements/producers/consumers/object relations before authoring. nexus.account(data_need=...) records demand; labels rank, not block by default. MCP resource_account_data_list supplies leads; data_save stores observed/created stable data_id/object_ref/kind/app/few attributes, not full inventory proof.
 

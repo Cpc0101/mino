@@ -5,7 +5,7 @@ description: Explain Mino architecture and the responsibilities of Scout, Nexus,
 
 # Mino overview
 
-[中文翻译](SKILL-zh.md). Mino converts existing manual cases into reliable, reusable automation with source/evidence traceability. Classify current intent through [mino](../mino/SKILL.md); product development/questions do not start a testing workflow.
+Mino converts existing manual cases into reliable, reusable automation with source/evidence traceability. Classify current intent through [mino](../mino/SKILL.md); product development/questions do not start a testing workflow.
 
 | Component | Role | Responsibilities | Not responsible for |
 |---|---|---|---|

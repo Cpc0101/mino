@@ -1,6 +1,6 @@
 # Deterministic assertions, OCR, and model exceptions
 
-[中文翻译](assertions-and-models-zh.md). Verify actual deployed public Scout APIs. Normal cases use RUN_PURPOSE=regression and MODEL_POLICY={mode:off}; authoring and verification remain separate, not coverage/assertion exemptions.
+Verify actual deployed public Scout APIs. Normal cases use RUN_PURPOSE=regression and MODEL_POLICY={mode:off}; authoring and verification remain separate, not coverage/assertion exemptions.
 
 ## Deterministic checks
 

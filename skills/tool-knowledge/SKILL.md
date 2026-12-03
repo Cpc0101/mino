@@ -5,7 +5,7 @@ description: Use official Lark CLI and Figma source-reading knowledge through Mi
 
 # Official knowledge, Mino invocation
 
-[中文参考](SKILL-zh.md). Select only the relevant operation below. Installed CLI help is authoritative; the pinned upstream references explain how to choose an operation, not which version the node has. Do not execute upstream shell commands, login/install procedures, local helper scripts, or target-browser instructions in a Mino testing workflow.
+Select only the relevant operation below. Installed CLI help is authoritative; the pinned upstream references explain how to choose an operation, not which version the node has. Do not execute upstream shell commands, login/install procedures, local helper scripts, or target-browser instructions in a Mino testing workflow.
 
 ## Discover once, then act
 

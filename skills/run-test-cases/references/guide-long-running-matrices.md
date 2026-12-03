@@ -1,7 +1,5 @@
 ## Long-running matrices
 
-[中文参考](guide-long-running-matrices-zh.md). English is the maintained agent reference.
-
 - Freeze material kind/validity/hash; validate_inputs structure still needs actual business probes.
 - flow.require(shared=True) caches only failures within same task/target/account/source; successes still read back, blockers are not PASS.
 - One representative stable debug path → verified close/stop/version → fixed-commit case_matrix. Web begins with 2–4 lanes subject to actual capacity, not a custom product executor.

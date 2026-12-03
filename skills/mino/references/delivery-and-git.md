@@ -1,6 +1,6 @@
 # Delivery and script publication
 
-[中文翻译](delivery-and-git-zh.md). This contract applies to requested business-test script work, not ordinary product/skill-repository development. Reclassify new requests before recovery; old workflow state must not take over development.
+This contract applies to requested business-test script work, not ordinary product/skill-repository development. Reclassify new requests before recovery; old workflow state must not take over development.
 
 ## Current activity is not a final result
 
