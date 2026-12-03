@@ -25,10 +25,11 @@ def main() -> int:
 def handle(payload: dict, session_id: str) -> int:
     payload = state.effective_tool(payload)
     state.record_discovery(payload)
+    state.record_tool_cost(session_id, payload)
+    state.record_agent_observation(session_id, payload)
     tool_name = str(payload.get("tool_name") or "")
     if not tool_name.startswith("mcp__mino__"):
         return 0
-    state.record_tool_cost(session_id, payload)
     state.record_startup_response(session_id, payload)
     tool_input = payload.get("tool_input")
     if tool_name == "mcp__mino__agent_task_reconfigure":

@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from agent_preferences import read_preferences, startup_snapshot
+
 GUARD_FILENAME = "mino_pre_tool_use.py"
 SHARED_FILENAME = "mino_continuation.py"
 PRE_MATCHER = "*"
@@ -315,7 +317,13 @@ def set_startup_session(hooks_path: Path, session_id: str, profile: str, task_id
         if active and previous.get('scope') == 'startup':
             if previous.get('profile') != profile or (task_id and previous.get('agent_task_id') not in ('', task_id)):
                 raise ValueError('Detach/reclassify before replacing an active startup task')
-            return {'state': 'startup', 'session_id': session_id, 'changed': False}
+            preferences = ledger.get('agent_preferences')
+            if preferences is None:
+                preferences = read_preferences()
+                ledger['agent_preferences'] = preferences
+                _atomic_write(ledger_path, json.dumps(ledger) + '\n', 0o600)
+            return {'state': 'startup', 'session_id': session_id, 'changed': False,
+                    **startup_snapshot(preferences)}
         if active and previous.get('workflow_id'):
             raise ValueError('An active verified workflow must not be replaced by startup activation')
         if ledger.get('workflow_id'):
@@ -324,16 +332,19 @@ def set_startup_session(hooks_path: Path, session_id: str, profile: str, task_id
             _atomic_write(archive, json.dumps(ledger) + '\n', 0o600)
             ledger = {'session_id': session_id, 'startup_previous_recovery': str(archive)}
         ledger.pop('startup_blocker', None)
+        preferences = read_preferences()
         ledger.update(session_id=session_id, workflow_id='', startup_pending=True, startup_task_id=task_id,
             startup_phase='preflight', startup_workflow_id='', startup_progress=False,
             awaiting_classification=False, suspended_profile=profile, continuations=0,
-            stagnant_continuations=0, tool_calls=0, tool_text_chars=0, budget_started_at=time.time())
+            stagnant_continuations=0, tool_calls=0, tool_text_chars=0, budget_started_at=time.time(),
+            agent_preferences=preferences)
         ledger.pop('stop_checkpoint', None)
         _atomic_write(ledger_path, json.dumps(ledger) + '\n', 0o600)
         _atomic_write(path, json.dumps({'session_id': session_id, 'profile': profile, 'scope': 'startup',
             'agent_task_id': task_id, 'expires_at': time.time() + 86400}) + '\n', 0o600)
         return {'state': 'startup', 'session_id': session_id, 'changed': True,
-                'workflow_binding_verified': False, 'execution_authorized': False}
+                'workflow_binding_verified': False, 'execution_authorized': False,
+                **startup_snapshot(preferences)}
 
 
 def record_startup_checkpoint(hooks_path: Path, session_id: str, reason: str, next_action: str, evidence: list[str]) -> dict:
@@ -441,14 +452,19 @@ def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, 
             ledger["agent_task_id"] = bound_task
         if binding:
             payload["workflow_id"] = binding
-        if new_binding or not was_active or needs_fresh_checkpoint or ledger.get("awaiting_classification"):
+        new_turn_binding = new_binding or not was_active or needs_fresh_checkpoint or ledger.get("awaiting_classification")
+        if new_turn_binding:
             if not promoting_startup:
                 ledger.update(continuations=0, stagnant_continuations=0, tool_calls=0,
                               tool_text_chars=0, recovery_no_progress_reads=0, budget_started_at=time.time())
+                for key in ("first_dispatch_at", "last_agent_progress_at", "last_watchdog_notice_at"):
+                    ledger.pop(key, None)
             ledger["checkpoint_pending"] = bool(binding)
             ledger.pop("stop_notice_sent", None)
             ledger.pop("stop_checkpoint", None)
             (ledger_path.parent / f"{ledger_path.stem}.discovery.json").unlink(missing_ok=True)
+        if (new_turn_binding and not promoting_startup) or "agent_preferences" not in ledger:
+            ledger["agent_preferences"] = read_preferences()
         ledger["awaiting_classification"] = False
         ledger["suspended_profile"] = profile
         _atomic_write(path, json.dumps(payload) + "\n", 0o600)
@@ -466,6 +482,8 @@ def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, 
         "scope": "session",
         "profile": SESSION_PROFILES[profile] if active else "",
         "changed": changed,
+        **(startup_snapshot(ledger["agent_preferences"]) if active else {}),
+        **({"agent_context": _STATE.compact_agent_context(session_id, script.parent)} if active else {}),
     }
 
 

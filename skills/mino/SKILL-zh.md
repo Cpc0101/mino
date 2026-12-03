@@ -21,6 +21,8 @@ description: 仅为明确 Mino 业务 QA 请求路由用例分析、脚本编写
 
 hooks 已安装不等于当前测试轮次已激活。UserPromptSubmit 为全新未激活轮次也提供真实客户端 session_id，但不启动 QA。明确当前请求为测试并核验 workflow 后，执行 `install_codex_guard.py --activate-session <真实session-id> --workflow-id <核验workflow-id> --profile testing|execute-only`，已知原业务 task 时同时传 --task-id；确认返回的会话与 profile，不编造 ID、不把只读 MCP 响应当作激活。同任务续跑恢复原绑定/profile 后取有界 execution/work_package 检查点，不重复预检或初始化。无法取得真实 ID 或核验 hooks 运行时，如实说明拦截未验证，仍遵守执行契约。
 
+明确 QA 时采用激活返回的 `startup_policy`。如果没有活跃 guard，且启动器也未提供偏好，仅在 QA 入口调用一次 `python3 <mino-skill>/scripts/agent_preferences.py get`。默认 `startup_think=off`：完成必要检查后先做首个已授权动作，再根据证据分析；`on`：首个动作前简要规划第一条用例，随后同轮执行。压缩不改变本轮快照。该设置不改变模型推理参数、任务范围或门禁。
+
 “我会继续/检查/执行”只能作为过程说明，不能作为未完成任务的最终回复。有可执行待办就执行下一步；真实阻塞或预算退出必须给有证据的**非最终检查点**：实际执行及回写结果、剩余工作、具体停止原因、原恢复 ID 与解阻条件。无证据就是未验证。Stop hook 要求身份/事实绑定的可见 `mino_checkpoint` 回执；发出提示不等于确认。按返回的精确回执结构填写事实摘要。两次纠正仍未确认则明确保留 `unconfirmed` 交接失败，不标交付/PASS、不继续业务动作，也不无限循环。
 
 ## 按需读取
@@ -48,3 +50,17 @@ hooks 透传 tool_invoke 后应用原保护；续接有独立调用次数/文本
 仅按需读[会话 guard](references/guide-persistent-routing-and-optional-turn-scoped-guard-zh.md)、[发布](references/delivery-and-git-zh.md)、[资产](references/test-assets-zh.md)、[调查预算](references/workflow-ledger-zh.md)，不预加载全部引用。
 
 同一会话预检使用 `check_updates.py --json --session-id <真实客户端session_id>`，成功结果独立于每轮激活和上下文压缩保留。无 session_id 是独立的不缓存诊断，不是 QA 启动。`--refresh` 仅用于明确维护；本地 skill 版本或 Scout 可执行文件变化会自动失效预检缓存。缓存 checked_at 保留原观察时间，不表示重新联网核验。两个 QA profile 都复用成功的 guide/schema 回执；失败和不完整检查允许重试。
+
+## Agent 快速入口与恢复
+
+先读激活返回的 agent_context，不扫描历史目录。压缩后调用 scripts/agent_context.py --session-id <真实ID> get，仅恢复明确活跃的本地绑定。已有 schema 用 cache --identity <精确identity> 获取，不重复 tool_search。压缩不是 UserPromptSubmit、新任务或预算重置，不能替换原执行请求。
+
+关键动作后将有界 JSON 保存到工作区，再调用 scripts/agent_context.py --session-id <真实ID> checkpoint --file <文件>。字段：workflow_id、case_id、stage（authoring/debug/waiting/review/blocked）、next_action、evidence_refs、facts_hash（规范化语义事实摘要，不含时间/截图/请求ID），可选 counts、ui_path。本地记录是 Agent 报告，不是正式 PASS。相同事实连续两次不推进就停止该探针，明确缺口；仅在原顺序和依赖允许时继续独立工作。
+
+两分钟未开始派发、五分钟无有效证据推进时给事实提示。hook 在下一工具边界提示，不是后台计时器。显示实际已写/已调试/已正式判定数量、原等待请求和具体阻塞；未知数量不能写成零，接单不是证据。等待沿用原请求，不能为达耗时目标取消/重复派发。
+
+快启动仍保留必要检查和完整锁源，仅先处理首个待执行用例的前置条件，不先准备全部用例。同任务续跑不重复原文/Figma/预检/工具发现。可选版本维护不成为执行依赖；readiness-only 将维护和 MCP 标为未检查，不声称最新。路由要求的首次全量预检仍保留。
+
+自动恢复在 agent_context.checkpoint.agent_dispatches 保留最多 32 条原始请求回执（请求 ID、代码/工作区哈希、已提供的固定版本）。传输结果不明仍记为 unknown，不得换请求 ID 重发；按真实工具 schema 读取原始回执恢复。只有匹配 task_id 且明确提供 execution_pending 的任务视图才能更新等待/终态。终态不等于证据或 PASS。agent_dispatch_capacity_exhausted 表示停止新写入、核对原请求；未解决请求不会被淘汰。
+
+未确认写入的状态、限制范围和原请求恢复见[执行恢复](references/guide-agent-write-recovery-zh.md)。

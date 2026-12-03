@@ -584,6 +584,19 @@ def run_checks(timeout: float) -> dict:
     return out
 
 
+def readiness_checks(timeout: float) -> dict:
+    """Check local execution dependencies without contacting release servers."""
+    executable = shutil.which("mino-scout")
+    version = _scout_status_version(timeout) if executable else ""
+    scout_state = "available" if version else "unknown" if executable else "not_installed"
+    return {"contract": "agent_readiness.v1", "checked_at": int(time.time()),
+            "scout": {"state": scout_state, "current": version},
+            "routing_policy": _check_routing_policy(), "codex_guard": _check_codex_guard(),
+            "maintenance": "not_checked", "mcp": "not_checked",
+            "execution_ready": False,
+            "next_action": "Verify authenticated MCP and the bound target; local readiness is not admission"}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--json', action='store_true')
@@ -591,8 +604,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--session-id', help="Real client session ID; reuse this session's completed preflight")
     parser.add_argument('--refresh', action='store_true', help='Explicit maintenance or changed local installation')
     parser.add_argument('--session-cache-dir', type=Path, help='Managed hook directory, for isolated verification')
+    parser.add_argument('--readiness-only', action='store_true',
+                        help='Local readiness only; release/update checks remain explicitly unchecked')
     args = parser.parse_args(argv)
     timeout = max(1.0, min(args.timeout, 30.0))
+    if args.readiness_only:
+        print(json.dumps(readiness_checks(timeout), ensure_ascii=False, indent=2))
+        return 0
     if not args.session_id:
         out = run_checks(timeout)
     else:

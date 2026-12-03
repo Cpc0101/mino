@@ -2,13 +2,16 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import install_codex_guard as guard
+import agent_preferences as prefs
 
 
 class StartupGuardTests(unittest.TestCase):
@@ -19,6 +22,10 @@ class StartupGuardTests(unittest.TestCase):
         guard._apply(self.hooks)
         self.base = guard.default_script_path(self.hooks).parent
         self.key = hashlib.sha256(b'fixture-startup').hexdigest() + '.json'
+        variable = 'APPDATA' if os.name == 'nt' else 'XDG_CONFIG_HOME'
+        config = mock.patch.dict(os.environ, {variable: str(Path(self.tmp.name) / 'config')})
+        config.start()
+        self.addCleanup(config.stop)
 
     def hook(self, name, **args):
         r = subprocess.run([sys.executable, str(self.base / name)],
@@ -204,6 +211,25 @@ class StartupGuardTests(unittest.TestCase):
         self.assertEqual(self.ledger(), before)
         with self.assertRaises(ValueError):
             guard.set_startup_session(self.hooks, 'fixture-startup', 'testing', 'other-task')
+
+    def test_preference_snapshot_is_preserved_through_promotion_and_reloaded_next_turn(self):
+        session = 'fixture-startup'
+        prefs.set_startup_think(prefs.preferences_path(), True)
+        armed = guard.set_startup_session(self.hooks, session, 'testing')
+        self.assertEqual(armed['agent_preferences'], {'startup_think': True, 'source': 'user'})
+        prefs.set_startup_think(prefs.preferences_path(), False)
+        with mock.patch.object(guard, 'read_preferences', side_effect=AssertionError('unexpected read')):
+            self.assertEqual(guard.set_startup_session(self.hooks, session, 'testing')['agent_preferences'],
+                             armed['agent_preferences'])
+            promoted = guard.set_session(self.hooks, session, True, 'testing', 'wf-current')
+            self.assertEqual(promoted['agent_preferences'], armed['agent_preferences'])
+            self.assertIn('startup_think=on', promoted['startup_policy'])
+            self.assertEqual(self.ledger()['agent_preferences'], armed['agent_preferences'])
+        self.hook('mino_user_prompt_submit.py', prompt='继续同一个测试任务')
+        resumed = guard.set_session(self.hooks, session, True)
+        self.assertEqual(resumed['agent_preferences'], {'startup_think': False, 'source': 'user'})
+        self.assertIn('startup_think=off', resumed['startup_policy'])
+        self.assertEqual(self.ledger()['workflow_id'], 'wf-current')
 
 
 if __name__ == '__main__':

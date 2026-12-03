@@ -28,6 +28,8 @@ MAX_TOOL_TEXT_CHARS = 250000
 MAX_TOOL_CALLS = 200
 MAX_AUTONOMOUS_SECONDS = 1800
 MAX_CHECKPOINT_CORRECTIONS = 2
+STARTUP_NOTICE_SECONDS = 120
+NO_PROGRESS_SECONDS = 300
 
 _LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -123,6 +125,238 @@ def record_tool_cost(session_id: str, payload: dict) -> None:
     ledger["tool_text_chars"] = int(ledger.get("tool_text_chars") or 0) + _text_chars(payload.get("tool_response")) + _text_chars(payload.get("tool_input"))
     ledger.setdefault("budget_started_at", time.time())
     write_ledger(session_id, ledger)
+
+
+def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
+    """Return only the explicitly bound local checkpoint and cache references."""
+    key = session_key(session_id)
+    if key is None:
+        raise ValueError("Invalid session ID")
+    path = (base or hooks_dir()) / "mino-test-runs" / (key + ".json")
+    ledger = read_json(path)
+    marker = read_json((base or hooks_dir()) / "mino-test-sessions" / path.name)
+    active = (marker.get("session_id") == session_id and type(marker.get("expires_at")) in (int, float)
+              and time.time() < marker["expires_at"] <= time.time() + MARKER_TTL_SECONDS
+              and not ledger.get("awaiting_classification"))
+    if not active:
+        return {"active": False, "session_id": session_id}
+    if marker.get("workflow_id", "") != ledger.get("workflow_id", ""):
+        return {"active": False, "session_id": session_id, "reason": "binding_mismatch"}
+    checks = read_json(session_checks_path(session_id, base))
+    fingerprint = installation_fingerprint(base)
+    completed = checks.get("completed", {}) if checks.get("session_id") == session_id else {}
+    valid = sorted(key for key, receipt in completed.items()
+                   if isinstance(receipt, dict) and receipt.get("fingerprint") == fingerprint)
+    return {
+        "active": True, "session_id": session_id, "workflow_id": marker.get("workflow_id", ""),
+        "agent_task_id": marker.get("agent_task_id", ""), "profile": marker.get("profile", ""),
+        "agent_preferences": ledger.get("agent_preferences", {}),
+        "checkpoint": {key: ledger[key] for key in (
+            "current_phase", "next_action", "next_units", "execution_query", "execution_task_id",
+            "execution_client_request_id", "waiting_task_id", "waiting_version",
+            "unknown_writes", "unresolved_writes", "agent_work", "last_agent_observation",
+            "agent_dispatches", "agent_dispatch_capacity_exhausted",
+        ) if key in ledger},
+        "completed_discovery": valid[:256],
+        "cache_reference": str(session_checks_path(session_id, base)),
+        "metrics": {key: ledger[key] for key in (
+            "budget_started_at", "tool_calls", "tool_text_chars", "first_dispatch_at",
+            "last_agent_progress_at", "agent_progress_count",
+        ) if key in ledger},
+        "recovery_actions": agent_recovery_actions(ledger),
+        "business_verdict": "not_evaluated",
+    }
+
+
+def agent_recovery_actions(ledger: dict) -> list[dict]:
+    """Build read-only recovery routes from original dispatch identities."""
+    actions = []
+    for row in ledger.get("agent_dispatches", []):
+        if row.get("state") not in {"unknown", "accepted", "waiting"}:
+            continue
+        original = row.get("request", {})
+        receipt = row.get("receipt", {})
+        session = original.get("session_id") or receipt.get("session_id")
+        request = original.get("client_request_id")
+        if row.get("tool") == "mcp__mino__debug_case_execute" and session and request:
+            actions.append({"tool": "debug_case_status", "arguments": {
+                "session_id": session, "client_request_id": request}, "state": row["state"]})
+        elif receipt.get("task_id") or original.get("task_id"):
+            actions.append({"tool": "task_snapshot", "arguments": {
+                "task_id": receipt.get("task_id") or original["task_id"], "view": "summary"},
+                "state": row["state"]})
+        else:
+            actions.append({"state": row["state"], "client_request_id": request,
+                            "gap": "original_task_receipt_missing", "replay_allowed": False})
+    return actions
+
+
+def agent_unknown_write_note(ledger: dict, payload: dict) -> str:
+    """Fence only execution writes sharing the unresolved request's scope."""
+    name, args = payload.get("tool_name"), payload.get("tool_input")
+    if not isinstance(args, dict) or name not in {
+            "mcp__mino__debug_case_execute", "mcp__mino__debug_case_reset", "mcp__mino__case_run"}:
+        return ""
+    for row in ledger.get("agent_dispatches", []):
+        if row.get("state") != "unknown":
+            continue
+        original = row.get("request", {})
+        if name == "mcp__mino__case_run" or (
+                row.get("tool") == "mcp__mino__debug_case_execute" and
+                (not original.get("session_id") or original["session_id"] == args.get("session_id"))):
+            return ("Mino execution outcome unknown: preserve original client_request_id="
+                    + str(original.get("client_request_id", ""))
+                    + ". Do not replay or reset this execution scope. Read original receipts via "
+                    "agent_context recovery_actions; status/evidence reads and local edits remain allowed.")
+    return ""
+
+
+def execution_receipt(value: Any, depth: int = 0) -> dict | None:
+    """Extract explicit execution fields, ignoring transport-only success flags."""
+    if depth > 8 or discovery_failed(value):
+        return None
+    if isinstance(value, str):
+        parsed = _parse(value)
+        return execution_receipt(parsed, depth + 1) if not isinstance(parsed, str) else None
+    if not isinstance(value, dict):
+        return None
+    if value.get("ok") is True or (
+            isinstance(value.get("task_id"), str) and (type(value.get("execution_pending")) is bool
+                or isinstance(value.get("command"), dict))):
+        result = dict(value)
+        for key in ("data", "result"):
+            nested = execution_receipt(value.get(key), depth + 1)
+            if nested is not None:
+                result.update(nested)
+        return result
+    for key in ("data", "result", "structuredContent"):
+        found = execution_receipt(value.get(key), depth + 1)
+        if found is not None:
+            return found
+    for item in value.get("content", []) if isinstance(value.get("content"), list) else []:
+        if isinstance(item, dict) and item.get("type") == "text":
+            found = execution_receipt(item.get("text"), depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+@session_locked
+def record_agent_observation(session_id: str, payload: dict) -> None:
+    if not marker_active(session_id):
+        return
+    ledger = read_ledger(session_id)
+    args = payload.get("tool_input")
+    name = str(payload.get("tool_name") or "")
+    if not isinstance(args, dict) or not name.startswith("mcp__mino__"):
+        return
+    owner = read_json(marker_path(session_id)).get("agent_task_id")
+    if args.get("agent_task_id") and owner and args["agent_task_id"] != owner:
+        return
+    if args.get("workflow_id") and args["workflow_id"] != ledger.get("workflow_id"):
+        return
+    # Persist hashes and routing identities, never source code or raw results.
+    keys = ("session_id", "task_id", "client_request_id", "script_path", "from_seq",
+            "after_version", "script_revision", "workspace_hash", "code_hash", "commit_sha")
+    identities = {key: args[key] for key in keys
+                  if type(args.get(key)) in (str, int) and len(str(args[key])) <= 512}
+    if isinstance(args.get("code"), str):
+        identities["code_hash"] = hashlib.sha256(args["code"].encode()).hexdigest()
+    receipt = execution_receipt(payload.get("tool_response"))
+    if identities:
+        ledger["last_agent_observation"] = {"tool": name, "identities": identities,
+                                          "at": time.time(), "accepted": receipt is not None}
+    dispatches = ledger.setdefault("agent_dispatches", [])
+    if name in {"mcp__mino__debug_case_execute", "mcp__mino__case_run"}:
+        request = identities.get("client_request_id")
+        if not request:
+            write_ledger(session_id, ledger)
+            return
+        previous = next((row for row in dispatches if row["tool"] == name
+                         and row["request"].get("client_request_id") == request
+                         and row["request"].get("session_id") == identities.get("session_id")), None)
+        if previous is None:
+            # Never evict unresolved requests to make room for later dispatches.
+            if len(dispatches) >= 32:
+                terminal = next((row for row in dispatches if row["state"] in {"terminal", "rejected"}), None)
+                if terminal is None:
+                    ledger["agent_dispatch_capacity_exhausted"] = True
+                    write_ledger(session_id, ledger)
+                    return
+                dispatches.remove(terminal)
+            previous = {"tool": name, "request": identities, "at": time.time(), "state": "unknown"}
+            dispatches.append(previous)
+        if receipt is not None and (any(
+                receipt.get(key) is not None and identities.get(key) is not None
+                and receipt[key] != identities[key] for key in ("client_request_id", "session_id")) or (
+                    isinstance(receipt.get("command"), dict)
+                    and receipt["command"].get("request_id") != request)):
+            previous["receipt_mismatch"] = True
+            receipt = None
+        if receipt is not None:
+            ledger.setdefault("first_dispatch_at", time.time())
+            if previous["state"] == "unknown":
+                previous["state"] = "accepted"
+            for key in ("task_id", "session_id", "client_request_id", "version", "code_hash", "workspace_hash"):
+                if type(receipt.get(key)) in (str, int) and len(str(receipt[key])) <= 512:
+                    previous.setdefault("receipt", {})[key] = receipt[key]
+            if type(receipt.get("execution_pending")) is bool:
+                previous["state"] = "waiting" if receipt["execution_pending"] else "terminal"
+        # A failed transport does not prove that Scout rejected the write.
+        # Keep an unresolved request unknown until its original receipt is read.
+    elif name in {"mcp__mino__task_wait", "mcp__mino__task_snapshot"} and receipt is not None:
+        task = receipt.get("task_id")
+        if task and task == args.get("task_id") and type(receipt.get("execution_pending")) is bool:
+            for row in dispatches:
+                if row.get("receipt", {}).get("task_id") == task:
+                    if row["state"] != "terminal":
+                        row["state"] = "waiting" if receipt["execution_pending"] else "terminal"
+                    if isinstance(receipt.get("version"), str) and len(receipt["version"]) <= 512:
+                        row["receipt"]["version"] = receipt["version"]
+                    row["updated_at"] = time.time()
+    if name in {"mcp__mino__debug_case_execute", "mcp__mino__debug_case_status", "mcp__mino__debug_case_wait"} and receipt is not None:
+        command = receipt.get("command")
+        session = args.get("session_id")
+        request = args.get("client_request_id")
+        if (isinstance(command, dict) and command.get("request_id") == request
+                and receipt.get("session_id") == session):
+            for row in dispatches:
+                if (row["tool"] == "mcp__mino__debug_case_execute"
+                        and row["request"].get("session_id") == session
+                        and row["request"].get("client_request_id") == request):
+                    command_state = command.get("state")
+                    if command_state in {"queued", "running", "completed"}:
+                        # A stale queued view cannot regress a completed command.
+                        if row["state"] != "terminal":
+                            row["state"] = "terminal" if command_state == "completed" else "waiting"
+                        ledger.setdefault("first_dispatch_at", time.time())
+                        row.setdefault("receipt", {}).update(session_id=session, client_request_id=request)
+                        row["receipt"]["command_state"] = command_state
+                        if type(receipt.get("next_version")) is int:
+                            row["receipt"]["next_version"] = receipt["next_version"]
+                        row["updated_at"] = time.time()
+    if len(dispatches) < 32 or any(row["state"] in {"terminal", "rejected"} for row in dispatches):
+        ledger.pop("agent_dispatch_capacity_exhausted", None)
+    write_ledger(session_id, ledger)
+
+
+def agent_watchdog_note(ledger: dict) -> str:
+    start = ledger.get("budget_started_at")
+    if type(start) not in (int, float):
+        return ""
+    now = time.time()
+    waiting = ledger.get("waiting_for_task") is True or any(
+        row.get("state") == "waiting" for row in ledger.get("agent_dispatches", []))
+    last = ledger.get("last_agent_progress_at", start)
+    if not waiting and now - last >= NO_PROGRESS_SECONDS:
+        return ("[Mino no-progress checkpoint] No evidence-backed Agent progress for 5 minutes. "
+                "Show actual authored/debugged/formally judged counts and the specific missing dependency. "
+                "Keep original requests and unknown writes; do not restart planning or publish PASS.")
+    if not ledger.get("first_dispatch_at") and now - start >= STARTUP_NOTICE_SECONDS:
+        return ("[Mino startup delayed] No first Scout dispatch recorded after 2 minutes. "
+                "Explain the exact missing binding/prerequisite with evidence, or perform the first "
+                "authorized action in the locked order. Dispatch is not evidence or PASS.")
+    return ""
 
 
 def find_task_view(value: Any, depth: int = 0) -> dict | None:
@@ -1036,7 +1270,7 @@ def installation_fingerprint(base: Path | None = None) -> str:
         except OSError:
             version = ''
         versions.append((str(root), version))
-    paths = [(base or hooks_dir()) / name for name in (
+    paths = [(base or hooks_dir()).resolve() / name for name in (
         'mino_continuation.py', 'mino_pre_tool_use.py', 'mino_post_tool_use.py',
         'mino_user_prompt_submit.py', 'mino_stop_continue.py')]
     exe = shutil.which('mino-scout')

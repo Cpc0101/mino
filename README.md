@@ -47,6 +47,18 @@ Nexus 保存任务索引和设备/账号租约，Scout 独立执行并按 task_i
 
 从 GitHub 的 `skills/` 安装为 `$CODEX_HOME/skills/`（默认 `~/.codex/skills/`）或 `~/.cursor/skills/` 下的真实目录，不要软链到本机开发仓。`install_skills.py` 会校验版本、只替换 Mino 技能、保留同目录第三方技能，并在失败时回滚。
 
+### Agent 启动偏好
+
+`startup_think` 默认关闭：完成必要的准入检查后，按原定顺序做首个已授权动作，再根据证据分析。开启后，先核对首条用例的目标、前置条件和证据要求，简要说明计划，然后在同一轮执行。两种模式都不跳过环境、权限、范围或未知写入核对，也不修改模型推理参数。
+
+```bash
+python3 skills/mino/scripts/agent_preferences.py get
+python3 skills/mino/scripts/agent_preferences.py set startup_think on
+python3 skills/mino/scripts/agent_preferences.py set startup_think off
+```
+
+偏好按本机 **OS 用户**保存于 `${XDG_CONFIG_HOME:-$HOME/.config}/mino/agent-preferences.json`（Windows 优先用 `APPDATA`）。已安装的客户端请使用其 Mino skill 目录里的相同脚本。QA 启动/续跑时读取偏好，同轮重复激活和启动提升沿用 guard 快照；下一轮 QA 才读取改动。缺少文件、内容无效或不可读时采用默认值，输出 `source` 区分原因。无运行中 guard 时，由启动器提供偏好，或者 Agent 在明确进入 QA 时读取一次。偏好不上传、不跨设备同步，不是 Nexus 账号设置。
+
 Codex 首次配置还要检查 `$CODEX_HOME/AGENTS.md`（默认 `~/.codex/AGENTS.md`）是否含 Mino 托管路由块。安装器在用户确认后才写入，只替换自己的标记区间，不覆盖其他规则；写入后新开会话生效。没有这层持久规则时，Skill 和 MCP instructions 仍可能输给平台内置 Computer Use。
 
 也可对 agent 说：
@@ -93,3 +105,14 @@ Codex 首次配置还要检查 `$CODEX_HOME/AGENTS.md`（默认 `~/.codex/AGENTS
 配套 Scout/Nexus/Workbench 源码增加：节点私有 Figma PAT 配置、只读设计目录/固定版本节点与原型读取、资料库固定版本导入、上下文设计分区及同范围设计差异。设计数据不充当运行定位或 PASS。CLI 契约来自已安装程序的版本与帮助；表格资源 URL/身份经桥接验证，进程输出截断显式报错。
 
 新版本部署后，在 Workbench「Scout → 设计资料」配置只读 Figma 凭据，再在需求「资料 → 关联资料 → Figma 固定版本」读取目录并选节点；导入修订以设计资料关联后，构建上下文会显示设计节点、原型交互、入口和缺口。用户环境安装、服务升级、真实 Figma/飞书账号验证及模型效果评测不由源码检查替代。
+
+### Agent P0 启动与恢复工具
+
+- 本地就绪诊断：`python3 skills/mino/scripts/check_updates.py --json --readiness-only`。不查询发布服务器，维护/MCP 标为未检查；不替代路由要求的首次全量预检。
+- 活跃绑定恢复：`python3 skills/mino/scripts/agent_context.py --session-id <真实ID> get`。按已验证绑定读本地检查点，不读取聊天历史、不恢复服务器任务。
+- 精确工具缓存：`agent_context.py --session-id <真实ID> cache --identity <返回的完整identity>`。
+- 动作检查点：`agent_context.py --session-id <真实ID> checkpoint --file <工作区JSON>`。8 KiB 上限、绑定校验、证据引用、语义事实去重；未知写保留且不建议重复探针。
+- 深层 UI 路径：检查点可携 ui_path，有序记录页面/父容器/控件/状态转移；verified 必须有唯一控件、Scout 观察和转移证据引用。结构校验不验证引用真实性，不替代 Scout 封存断言。
+- 两分钟启动延迟、五分钟无证据推进通过下一工具边界提示，每分钟最多一次；不取消原等待请求。全工具调用成本进入本地预算，文本字符不是 token。
+
+本轮仅修改仓库代码和技能契约，没有安装或更新运行中客户端。陌生图标识别继续使用现有 Scout 原生/VLM/OCR 能力，本次新增的是证据化路径与恢复机制，不是新视觉识别模型。

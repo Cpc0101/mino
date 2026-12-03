@@ -34,3 +34,11 @@
 | `if platform == ...` | 差异放进 `pages` 的 `locator_spec` |
 
 执行时**不会**拦截这些写法，但它们会让脚本绕开取证、超时和取消，所以写完一定用 `check-test-cases` 自检并按提示改掉。
+
+## 深层 UI 路径验证
+
+深层页面/陌生图标建立 ui_path：source_ref 和有序 steps，每步含 screen、container、control、expected_transition、status（candidate/verified/unresolved）。verified 必须有 unique=true、来自 Scout 的 observation_ref 和 transition_ref。设计节点表示意图/父级/流程，不是运行定位。仅取相关锁定 Figma 子树与局部渲染，跨子树边是缺口而非产品入口缺失。
+
+点击前先证实当前页面/角色/对象和父容器。组合原生可访问属性/DOM 关系与必要的 Scout 局部截图/VLM；一次探一个有证据的候选，同会话核验状态转移。模型不认识图标不代表组件不存在；唯一控件和实际转移可确认功能。相同语义事实重复两次就停止该路径，不继续全屏找。
+
+先验证动作后置条件，再做业务断言：编辑器打开、输入值实际保留、对象正确。重复值被回退时先记录拒绝，不把之后保存合法数据当作重名保存失败。找不到区分页面/角色/夹具错误、观察不足、定位歧义和有证据的产品差异。锁定预期不能随 UI 改写。候选修复先本地验证，再选择性 commit/push 和正式执行。

@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 from exec_startup import EXEC_INSTRUCTION, StartupAudit
+from agent_preferences import read_preferences, startup_policy
 
 
 def exclusive(path):
@@ -62,6 +63,7 @@ def main(argv=None):
     command += [*args.codex_arg, '-']
     if args.workflow_id and not args.task_id:
         parser.error('--workflow-id requires an explicit --task-id')
+    preferences = read_preferences()
     audit = StartupAudit(args.task_id, args.workflow_id)
     exit_code = None
     failure = ''
@@ -77,7 +79,10 @@ def main(argv=None):
             parser.exit(2, f'{type(error).__name__}: cannot reserve new output files\n')
         try:
             source = stack.enter_context(tempfile.TemporaryFile(mode='w+', encoding='utf-8'))
-            source.write(EXEC_INSTRUCTION + '\n[Original human request]\n' + prompt)
+            source.write(EXEC_INSTRUCTION + '\n'
+                         + startup_policy(preferences)
+                         + ' If an active Mino QA guard returns a startup preference snapshot, use that snapshot.\n'
+                         + '[Original human request]\n' + prompt)
             source.seek(0)
             # A seekable stdin avoids write/read pipe deadlocks on large prompts or early child exits.
             with subprocess.Popen(command, cwd=cwd, stdin=source, stdout=subprocess.PIPE,
@@ -107,6 +112,7 @@ def main(argv=None):
             failure = 'runner_error:' + type(error).__name__
         result = audit.receipt()
         result['codex_exit_code'] = exit_code
+        result['launcher_agent_preferences'] = preferences
         if failure:
             result.update(ok=False, reason_code=failure)
         elif exit_code != 0:

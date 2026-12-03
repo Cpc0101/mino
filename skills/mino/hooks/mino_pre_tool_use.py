@@ -188,6 +188,7 @@ def handle(payload: dict) -> int:
                         or ledger.get("unresolved_writes") or ledger.get("unknown_writes"))
     read_only_recovery = tool_name in {"mcp__mino__agent_workflow_get", "mcp__mino__task_get",
         "mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__case_sheet_reconcile"}
+    unknown_note = continuation.agent_unknown_write_note(ledger, payload)
     blocked_budget = ((bool(budget or checkpoint_open) and not reporting)
                       or (hard_blocked and not (reporting or read_only_recovery)))
     blocked_ui = tool_name.startswith(BLOCKED_PREFIXES) or tool_name in BLOCKED_EXACT
@@ -195,7 +196,7 @@ def handle(payload: dict) -> int:
     blocked_environment = local_nexus_discovery(payload)
     blocked_redesign = execute_only_violation(payload, state)
     blocked_discovery = not (blocked_ui or blocked_browser or blocked_environment or blocked_redesign) and repeated_discovery(payload, state)
-    if blocked_ui or blocked_browser or blocked_environment or blocked_redesign or blocked_discovery or blocked_budget:
+    if blocked_ui or blocked_browser or blocked_environment or blocked_redesign or blocked_discovery or blocked_budget or unknown_note:
         reason = (
             "Mino target UI work must use Mino MCP debug_case/debug_case_execute "
             "for local authoring, or case_run for formal execution, routed to Mino Scout. "
@@ -205,6 +206,8 @@ def handle(payload: dict) -> int:
         )
         if blocked_budget:
             reason = (budget or "Mino blocked/non-final checkpoint handoff; no new business actions.") + " Preserve original task/workflow IDs and deliver agent_workflow_report(final=false); do not mark completed. Explicit human resume resets the turn budget."
+        if unknown_note:
+            reason = unknown_note
         if blocked_discovery:
             cached_reason = continuation.discovery_reuse_message(payload) if continuation.completed_discovery(payload) else ""
             reason = (
@@ -238,6 +241,14 @@ def handle(payload: dict) -> int:
                 "permissionDecisionReason": reason,
             }
         }, ensure_ascii=False))
+    elif not reporting:
+        note = continuation.agent_watchdog_note(ledger)
+        if note and time.time() - ledger.get("last_watchdog_notice_at", 0) >= 60:
+            ledger["last_watchdog_notice_at"] = time.time()
+            continuation.write_ledger(payload["session_id"], ledger)
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "additionalContext": note,
+            }}, ensure_ascii=False))
     return 0
 
 

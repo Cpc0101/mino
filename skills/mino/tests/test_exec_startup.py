@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -277,10 +278,12 @@ class ExecStartupRunnerTests(unittest.TestCase):
         self.fake.chmod(0o700)
 
     def run_runner(self, *extra):
+        config_variable = 'APPDATA' if os.name == 'nt' else 'XDG_CONFIG_HOME'
         return subprocess.run([sys.executable, str(SCRIPTS / 'run_codex_exec.py'),
             '--codex', str(self.fake), '--cwd', str(self.root), '--model', 'fixture-model',
             '--prompt-file', str(self.prompt), '--events', str(self.events),
-            '--receipt', str(self.receipt), *extra], text=True, capture_output=True, timeout=15)
+            '--receipt', str(self.receipt), *extra], text=True, capture_output=True, timeout=15,
+            env={**os.environ, config_variable: str(self.root / 'config')})
 
     def test_clean_child_startup_only_exit_becomes_nonzero_without_retry(self):
         self.fixture([registration(), announcement('final_answer'), {'type': 'turn.completed'}])
@@ -303,8 +306,24 @@ class ExecStartupRunnerTests(unittest.TestCase):
         self.assertEqual(invocation['argv'], ['exec', '--json', '--cd', str(self.root.resolve()),
             '--model', 'fixture-model', '--ephemeral', '-c', 'mcp_servers.mino.enabled=false', '-'])
         self.assertIn(EXEC_INSTRUCTION, invocation['stdin'])
+        self.assertIn('startup_think=off', invocation['stdin'])
         self.assertTrue(invocation['stdin'].endswith(self.prompt.read_text()))
         self.assertEqual(json.loads(self.receipt.read_text())['business_verdict'], 'not_evaluated')
+
+    def test_user_enabled_startup_think_is_policy_not_a_model_flag(self):
+        self.fixture([{'type': 'turn.completed'}])
+        path = self.root / 'config' / 'mino' / 'agent-preferences.json'
+        path.parent.mkdir(parents=True)
+        path.write_text('{"schema":1,"startup_think":true}')
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        invocation = json.loads((self.root / 'invocations.jsonl').read_text())
+        self.assertIn('startup_think=on', invocation['stdin'])
+        self.assertEqual(invocation['argv'], ['exec', '--json', '--cd', str(self.root.resolve()),
+                                             '--model', 'fixture-model', '-'])
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt['launcher_agent_preferences'], {'startup_think': True, 'source': 'user'})
+        self.assertFalse(receipt['applicable'])
 
     def test_completed_development_is_allowed_unless_registration_required(self):
         self.fixture([{'type': 'turn.completed'}])
