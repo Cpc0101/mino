@@ -40,7 +40,7 @@ python3 "$HOME/.codex/skills/mino/scripts/install_skills.py" \
   --expected-version "<preflight latest>"
 ```
 
-Installer clones temporarily, checks VERSION, copies skills/* as real directories, and preserves third-party skills. expected-version prevents moving-remote races. Report actual changelog changes and new-session loading. English SKILL.md is the default; colocated SKILL-zh.md/reference-zh.md are translations, not duplicate registered skills.
+Installer clones temporarily, checks VERSION, copies skills/* as real directories, and preserves third-party skills. expected-version prevents moving-remote races. Report actual changelog changes and new-session loading. Installed copies contain English files only; `SKILL-zh.md`/`*-zh.md` remain source-only translations and are omitted, with links to them removed.
 
 Installed 0.1.18 or earlier may lack the installer: after consent clone the official source temporarily and run its install_skills.py --source-dir <clone> --root <root>. The agent executes it, not manual user commands. Subsequent upgrades use normal preflight actions.
 

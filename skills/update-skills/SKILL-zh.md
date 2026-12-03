@@ -57,7 +57,7 @@ python3 "$HOME/.codex/skills/mino/scripts/install_skills.py" \
   --expected-version "<预检返回的 latest>"
 ```
 
-安装器从正式仓 clone 临时副本，校验 `VERSION`，把 `skills/*/` 复制成真实目录，并保留技能根目录中的第三方技能。`--expected-version` 防止检查后远端又变化导致安装错版本。更新完成后报告 `CHANGELOG.md` 本版变化，并说明**需要新开会话**才会加载新内容。
+安装器从正式仓 clone 临时副本，校验 `VERSION`，把 `skills/*/` 中的英文文件复制成真实目录，并保留技能根目录中的第三方技能；Git 源仓中的 `SKILL-zh.md`/`*-zh.md` 仅用于中文阅读，不安装到用户电脑，指向它们的链接也会移除。`--expected-version` 防止检查后远端又变化导致安装错版本。更新完成后报告 `CHANGELOG.md` 本版变化，并说明**需要新开会话**才会加载新内容。
 
 `0.1.18` 及更早的已安装目录没有这个安装器。首次引导时，Agent 可把正式仓 clone 到临时目录，并直接运行源仓里的 `skills/mino/scripts/install_skills.py --source-dir <clone> --root <目标技能根目录>`；必须先询问用户，仍然不要要求用户手工执行。完成一次升级后，后续直接使用预检动作即可。
 

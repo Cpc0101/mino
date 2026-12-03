@@ -20,7 +20,16 @@ class InstallSkillsTests(unittest.TestCase):
         self.source = self.base / "source"
         self.root = self.base / "skills"
         (self.source / "skills" / "mino").mkdir(parents=True)
-        (self.source / "skills" / "mino" / "SKILL.md").write_text("new mino\n", encoding="utf-8")
+        (self.source / "skills" / "mino" / "SKILL.md").write_text(
+            "English is the maintained entry; [中文参考](SKILL-zh.md) is reference only.\n",
+            encoding="utf-8",
+        )
+        (self.source / "skills" / "mino" / "SKILL-zh.md").write_text("中文\n", encoding="utf-8")
+        (self.source / "skills" / "mino" / "reference.md").write_text(
+            "[中文参考](reference-zh.md). English body.\n",
+            encoding="utf-8",
+        )
+        (self.source / "skills" / "mino" / "reference-zh.md").write_text("中文\n", encoding="utf-8")
         (self.source / "skills" / "update-skills").mkdir(parents=True)
         (self.source / "skills" / "update-skills" / "SKILL.md").write_text("update\n", encoding="utf-8")
         (self.source / "VERSION").write_text("0.1.19\n", encoding="utf-8")
@@ -39,7 +48,15 @@ class InstallSkillsTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["version"], "0.1.19")
         self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8").strip(), "0.1.19")
-        self.assertEqual((self.root / "mino" / "SKILL.md").read_text(encoding="utf-8"), "new mino\n")
+        self.assertEqual(
+            (self.root / "mino" / "SKILL.md").read_text(encoding="utf-8"),
+            "English is the maintained entry.\n",
+        )
+        self.assertEqual(
+            (self.root / "mino" / "reference.md").read_text(encoding="utf-8"),
+            "English body.\n",
+        )
+        self.assertFalse(any(self.root.rglob("*-zh.md")))
         self.assertEqual((third_party / "SKILL.md").read_text(encoding="utf-8"), "keep\n")
         self.assertFalse((self.root / "mino").is_symlink())
         self.assertFalse(any(path.is_symlink() for path in self.root.rglob("*")))

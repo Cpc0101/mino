@@ -69,12 +69,28 @@ def _remove_path(path: Path) -> None:
         path.unlink()
 
 
+def _strip_localized_references(text: str) -> str:
+    """Remove source-only Chinese links so installed Markdown has no broken targets."""
+    text = re.sub(
+        r"English is the maintained (?:agent )?entry; \[[^\]]+\]\([^)]*-zh\.md\) "
+        r"(?:is reference only|is not an additional skill)\.",
+        "English is the maintained entry.",
+        text,
+    )
+    return re.sub(r"(?m)^\[[^\]]+\]\([^)]*-zh\.md\)\.\s*", "", text)
+
+
 def _copy_tree(source: Path, destination: Path) -> None:
     links = [path for path in source.rglob("*") if path.is_symlink()]
     if links:
         raise InstallError(f"安装源包含软链，拒绝安装: {links[0]}")
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store")
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store", "*-zh.md")
     shutil.copytree(source, destination, symlinks=False, ignore=ignore)
+    for document in destination.rglob("*.md"):
+        original = document.read_text(encoding="utf-8")
+        stripped = _strip_localized_references(original)
+        if stripped != original:
+            document.write_text(stripped, encoding="utf-8")
 
 
 def _prepare_staging(source: Path, names: list[str], staging: Path) -> None:

@@ -9,6 +9,7 @@ from urllib.parse import unquote, urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 SKILLS = REPO / "skills"
+SOURCE_CHECKOUT = (REPO / "VERSION").is_file() and (SKILLS / "mino" / "SKILL.md").is_file()
 sys.path.insert(0, str(SKILLS / "mino" / "scripts"))
 import install_skills
 
@@ -24,6 +25,10 @@ def is_bundled_upstream(path: Path) -> bool:
     return "upstream" in path.relative_to(SKILLS).parts
 
 
+@unittest.skipUnless(
+    SOURCE_CHECKOUT,
+    "bilingual source and installer checks require a repository checkout",
+)
 class BilingualDocsTests(unittest.TestCase):
     def test_asset_and_mode_correction_contract_is_linked_from_entries(self):
         for skill in ('mino', 'run-test-cases', 'write-test-cases'):
@@ -86,7 +91,7 @@ class BilingualDocsTests(unittest.TestCase):
                         continue
                     self.assertTrue((path.parent / unquote(url.path)).exists(), target)
 
-    def test_real_package_copies_translations_without_duplicate_skills(self):
+    def test_real_package_installs_english_only_without_duplicate_skills(self):
         expected = sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))
         self.assertEqual(install_skills._skill_names(REPO), expected)
         with tempfile.TemporaryDirectory() as folder:
@@ -95,9 +100,18 @@ class BilingualDocsTests(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertEqual(sorted(path.parent.name for path in target.glob("*/SKILL.md")), expected)
             for original in SKILLS.rglob("*.md"):
+                if original.stem.endswith("-zh"):
+                    self.assertFalse((target / original.relative_to(SKILLS)).exists())
+                    continue
                 installed = target / original.relative_to(SKILLS)
-                self.assertEqual(installed.read_bytes(), original.read_bytes())
-            self.assertFalse(any(target.glob("*-zh")))
+                self.assertTrue(installed.is_file(), installed)
+                expected_text = install_skills._strip_localized_references(original.read_text())
+                self.assertEqual(installed.read_text(), expected_text)
+            self.assertFalse(any(target.rglob("*-zh.md")))
+            for installed_doc in target.rglob("*.md"):
+                if installed_doc.parent == target:
+                    continue
+                self.assertNotRegex(installed_doc.read_text(), r"\]\([^)]*-zh\.md\)")
 
 
 if __name__ == "__main__":
