@@ -177,6 +177,59 @@ class AgentCompactionTests(unittest.TestCase):
         }).stdout, "")
         self.assertNotIn("compact_capsule", self.ledger())
 
+    def test_real_gateway_schema_cache_is_injected_and_read_by_name(self):
+        for name in ('quality_document_save', 'quality_baseline_publish'):
+            self.post('mcp__mino__tool_search', {'name': name}, {'isError': False, 'content': [
+                {'type': 'text', 'text': json.dumps({'items': [{'name': name,
+                    'schema_hash': name + '-hash', 'inputSchema': {'type': 'object'}}]})}]})
+        self.run_hook('mino_pre_compact.py', {'session_id': self.session, 'trigger': 'auto'})
+        output = self.run_hook('mino_session_start.py', {'session_id': self.session, 'source': 'compact'})
+        context = json.loads(output.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertIn('cached_schema_hashes=', context)
+        self.assertIn('quality_baseline_publish-hash', context)
+        self.assertIn('tool_invoke', context)
+        result = subprocess.run([sys.executable, str(SCRIPTS / 'agent_context.py'), '--session-id', self.session,
+            '--hooks-path', str(self.hooks), 'cache', '--name', 'quality_document_save'],
+            text=True, capture_output=True, check=True)
+        self.assertIn('inputSchema', result.stdout)
+        self.post('mcp__mino__tool_invoke', {'name': 'quality_document_save', 'arguments': {}},
+                  {'isError': True, 'content': [{'type': 'text', 'text': '{"code":"tool_schema_changed"}'}]})
+        cache = self.context()['schema_cache']
+        self.assertNotIn('quality_document_save', cache)
+        self.assertIn('quality_baseline_publish', cache)
+
+    def test_write_revision_and_next_tool_survive_compaction(self):
+        self.post('mcp__mino__tool_invoke', {'name': 'quality_document_save',
+            'arguments': {'project_id': 'PRJ', 'content': 'private source'}},
+            {'isError': False, 'content': [{'type': 'text', 'text': json.dumps({
+                'ok': True, 'data': {'id': 'dr-fixed', 'revision': 2, 'provenance': {'content': 'private'}}})}]})
+        view = self.context()
+        self.assertEqual(view['checkpoint']['last_success']['revision_id'], 'dr-fixed')
+        self.assertEqual(view['next_tool']['tool'], 'quality_requirement_document_bind')
+        self.assertNotIn('private', json.dumps(view))
+        self.post('mcp__mino__quality_document_save', {'project_id': 'PRJ'},
+            {'ok': False, 'data': {'id': 'bad', 'revision': 3}})
+        self.assertEqual(self.context()['checkpoint']['last_success']['revision'], 2)
+        from unittest.mock import patch
+        with patch.object(guard._STATE.time, 'time', return_value=view['checkpoint']['last_success']['at'] + 301):
+            note = guard._STATE.agent_watchdog_note(self.ledger())
+        self.assertIn('dr-fixed', note)
+        self.assertIn('quality_requirement_document_bind', note)
+        started = self.run_hook('mino_session_start.py', {'session_id': self.session, 'source': 'compact'})
+        self.assertIn('dr-fixed', started.stdout)
+
+    def test_partial_document_checkpoint_continues_chunks_not_publication(self):
+        self.post('mcp__mino__quality_document_save', {'project_id': 'PRJ'}, {'ok': True, 'data': {
+            'id': 'dr-partial', 'document_id': 'doc', 'revision': 2, 'completeness': 'partial',
+            'provenance': {'content_assembly': {'received_chars': 4000, 'total_chars': 50000, 'sha256': 'a'*64}}}})
+        hint = self.context()['next_tool']
+        self.assertEqual(hint['tool'], 'quality_document_save')
+        self.assertEqual(hint['arguments']['content_offset'], 4000)
+        self.assertEqual(hint['arguments']['expected_revision'], 2)
+        self.post('mcp__mino__quality_document_save', {'project_id': 'PRJ'},
+                  {'ok': True, 'data': {'id': 'dr-partial', 'revision': 2, 'document_id': 'doc'}})
+        self.assertEqual(self.context()['next_tool']['arguments']['content_offset'], 4000)
+
     def test_pre_dispatch_intent_fences_transport_timeout_without_post_tool_use(self) -> None:
         args = {"session_id": "debug-pre", "client_request_id": "original-pre", "code": "private code"}
         self.assertEqual(self.pre("mcp__mino__debug_case_execute", args), {})

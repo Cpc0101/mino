@@ -132,9 +132,18 @@ def handle(payload: dict) -> int:
             "adjust_budget", "pause", "resume", "cancel", "query",
         }
     ledger = continuation.read_ledger(payload.get("session_id"))
+    rate = ledger.get("rate_limit", {})
+    if tool_name.startswith("mcp__mino__") and time.time() < rate.get("retry_at", 0):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+            "permissionDecision": "deny", "permissionDecisionReason":
+            "Mino rate-limit cooldown: wait " + str(round(rate["retry_at"] - time.time(), 3))
+            + " seconds (retry_after=" + str(rate.get("retry_after"))
+            + "). Use a local wait; do not blindly retry or replay writes. "
+            + ("Sustained 429: deliver a non-final blocked receipt with original IDs." if rate.get("blocked") else "")}}, ensure_ascii=False))
+        return 0
     checkpoint_open = ledger.get("stop_checkpoint", {}).get("status") in {"requested", "unconfirmed", "confirmed"}
     hard_blocked = bool(ledger.get("blocked") or ledger.get("paused") or ledger.get("external_blocked")
-                        or ledger.get("unresolved_writes") or ledger.get("unknown_writes"))
+                        or ledger.get("unresolved_writes") or ledger.get("unknown_writes") or rate.get("blocked"))
     read_only_recovery = tool_name in {
         "mcp__mino__agent_workflow_get", "mcp__mino__agent_workflow_list",
         "mcp__mino__agent_workflow_sheet_output_get", "mcp__mino__agent_workflow_sheet_output_preview",

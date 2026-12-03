@@ -39,7 +39,7 @@ def validate_ui_path(path: dict) -> None:
 
 def checkpoint(base: Path, session_id: str, data: dict) -> dict:
     allowed = {"workflow_id", "case_id", "stage", "next_action", "evidence_refs",
-               "facts_hash", "counts", "blocker", "ui_path"}
+               "facts_hash", "counts", "blocker", "ui_path", "next_tool"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("Unknown checkpoint fields")
     for key in ("workflow_id", "case_id", "stage", "next_action", "facts_hash"):
@@ -61,6 +61,12 @@ def checkpoint(base: Path, session_id: str, data: dict) -> dict:
         raise ValueError("Checkpoint exceeds 8 KiB")
     if "ui_path" in data:
         validate_ui_path(data["ui_path"])
+    if "next_tool" in data:
+        value = data["next_tool"]
+        if (not isinstance(value, dict) or set(value) != {"tool", "arguments"}
+                or not isinstance(value["tool"], str) or not value["tool"].strip()
+                or len(value["tool"]) > 128 or not isinstance(value["arguments"], dict)):
+            raise ValueError("next_tool needs an exact tool name and arguments")
     with state.session_transaction(session_id, base):
         context = state.compact_agent_context(session_id, base)
         if not context["active"] or context["workflow_id"] != data["workflow_id"]:
@@ -89,7 +95,9 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("get")
     cached = sub.add_parser("cache")
-    cached.add_argument("--identity", required=True, help="Exact completed_discovery identity")
+    cache_key = cached.add_mutually_exclusive_group(required=True)
+    cache_key.add_argument("--identity", help="Exact completed_discovery identity")
+    cache_key.add_argument("--name", help="Exact cached tool name")
     save = sub.add_parser("checkpoint")
     save.add_argument("--file", type=Path, required=True, help="Explicit workspace JSON checkpoint")
     args = parser.parse_args(argv)
@@ -106,12 +114,15 @@ def main(argv=None) -> int:
         elif args.action == "cache":
             with state.session_transaction(args.session_id, base):
                 context = state.compact_agent_context(args.session_id, base)
-                if not context["active"] or args.identity not in context["completed_discovery"]:
+                identity = args.identity
+                if args.name:
+                    identity = context.get("schema_cache", {}).get(args.name, {}).get("identity")
+                if not context["active"] or identity not in context["completed_discovery"]:
                     raise ValueError("No valid cached discovery in this active session")
                 checks = state.read_json(state.session_checks_path(args.session_id, base))
-                receipt = checks["completed"][args.identity]
-                result = {"identity": args.identity, "result": receipt.get("result")}
-                if result["result"] is None and args.identity == "startup:preflight":
+                receipt = checks["completed"][identity]
+                result = {"identity": identity, "result": receipt.get("result")}
+                if result["result"] is None and identity == "startup:preflight":
                     result["result"] = checks.get("preflight", {}).get("result")
         else:
             with state.session_transaction(args.session_id, base):

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import math
 import os
 import re
 import tempfile
@@ -268,6 +269,171 @@ def record_tool_cost(session_id: str, payload: dict) -> None:
     write_ledger(session_id, ledger)
 
 
+def response_objects(value: Any, depth: int = 0):
+    """Walk bounded envelope fields, not source text, arguments or provenance."""
+    if depth > 8:
+        return
+    if isinstance(value, str):
+        try:
+            yield from response_objects(json.loads(value), depth + 1)
+        except (ValueError, RecursionError):
+            pass
+    elif isinstance(value, dict):
+        yield value
+        for key in ("data", "result", "error", "detail", "output", "stdout", "items", "content"):
+            nested = value.get(key)
+            if isinstance(nested, list):
+                for item in nested[:64]:
+                    if isinstance(item, dict) and item.get("type") == "text":
+                        yield from response_objects(item.get("text"), depth + 1)
+                    else:
+                        yield from response_objects(item, depth + 1)
+            else:
+                yield from response_objects(nested, depth + 1)
+
+
+def cached_schemas(completed: dict, valid: list[str]) -> dict:
+    schemas = {}
+    for identity in valid:
+        if not identity.startswith("schema:"):
+            continue
+        try:
+            requested = json.loads(identity[7:])[0]
+        except (ValueError, IndexError, TypeError):
+            continue
+        if not requested or not re.fullmatch(r"[A-Za-z0-9_]{1,128}", requested):
+            continue
+        receipt = completed[identity]
+        for row in response_objects(receipt.get("result")):
+            name, hashed = row.get("name", requested), row.get("schema_hash")
+            if name != requested or not isinstance(hashed, str) or not 1 <= len(hashed) <= 128:
+                continue
+            if receipt.get("checked_at", 0) >= schemas.get(name, {}).get("checked_at", 0):
+                schemas[name] = {"schema_hash": hashed, "identity": identity,
+                                 "checked_at": receipt.get("checked_at", 0)}
+    return dict(sorted(schemas.items()))
+
+
+def next_tool_hint(ledger: dict) -> dict:
+    actions = agent_recovery_actions(ledger)
+    if actions:
+        return actions[0]
+    work = ledger.get("agent_work", {})
+    if isinstance(work.get("next_tool"), dict) and work.get("at", 0) >= ledger.get("last_success", {}).get("at", 0):
+        return work["next_tool"]
+    success = ledger.get("last_success", {})
+    if success.get("tool") == "quality_document_save" and success.get("revision_id"):
+        assembly = success.get("content_assembly", {})
+        if assembly.get("received_chars", 0) < assembly.get("total_chars", 0):
+            return {"tool": "quality_document_save", "arguments": {
+                **success.get("scope", {}), "document_id": success.get("document_id"),
+                "expected_revision": success.get("revision"), "content_offset": assembly["received_chars"],
+                "content_total_chars": assembly["total_chars"], "content_sha256": assembly["sha256"]},
+                "required_arguments": ["request_id", "title", "source_url", "content", "completeness"],
+                "hint": "Continue the same source hash from this offset; do not bind/publish an incomplete assembly."}
+        return {"tool": "quality_requirement_document_bind", "arguments": {
+            **success.get("scope", {}), "revision_id": success["revision_id"]},
+            "required_arguments": ["requirement_id", "role"],
+            "hint": "Inspect the current binding and pass its expected_revision_id before rebinding."}
+    if ledger.get("execution_query"):
+        return {"tool": "agent_workflow_get", "arguments": ledger["execution_query"], "read_only": True}
+    if ledger.get("workflow_id"):
+        return {"tool": "agent_workflow_get", "arguments": {
+            "workflow_id": ledger["workflow_id"], "section": "work_package"}, "read_only": True}
+    return {"tool": "agent_guide", "arguments": {"detail": "brief"}, "read_only": True}
+
+
+SUCCESS_TOOLS = frozenset({"quality_document_save", "quality_document_figma",
+    "quality_requirement_document_bind", "quality_baseline_publish", "quality_memory_propose",
+    "quality_memory_revise", "quality_memory_decide", "quality_context_build",
+    "agent_workflow_finish", "agent_workflow_resolve", "agent_workflow_report", "agent_task_event"})
+
+
+def record_success(session_id: str, payload: dict) -> None:
+    name = str(payload.get("tool_name") or "").removeprefix("mcp__mino__")
+    args = payload.get("tool_input")
+    if name not in SUCCESS_TOOLS or not isinstance(args, dict) or not marker_active(session_id):
+        return
+    ledger = read_ledger(session_id)
+    owner = read_json(marker_path(session_id)).get("agent_task_id")
+    if ((owner and args.get("agent_task_id") and args["agent_task_id"] != owner)
+            or (args.get("workflow_id") and args["workflow_id"] != ledger.get("workflow_id"))):
+        return
+    result = discovery_response(payload.get("tool_response"))
+    if result is None:
+        return
+    for row in response_objects(result):
+        refs = {key: row[key] for key in ("revision", "revision_id", "id", "version", "report_id", "content_hash",
+                                        "document_id", "completeness")
+                if type(row.get(key)) in (str, int) and len(str(row[key])) <= 256}
+        if not refs:
+            continue
+        if name in {"quality_document_save", "quality_document_figma"} and "id" in refs:
+            refs["revision_id"] = refs["id"]
+            previous = ledger.get("last_success", {})
+            if previous.get("revision_id") == refs["revision_id"] and previous.get("content_assembly"):
+                refs["content_assembly"] = previous["content_assembly"]
+            assembly = row.get("provenance", {}).get("content_assembly") if isinstance(row.get("provenance"), dict) else None
+            if (isinstance(assembly, dict) and type(assembly.get("total_chars")) is int
+                    and type(assembly.get("received_chars")) is int and isinstance(assembly.get("sha256"), str)
+                    and re.fullmatch(r"[a-f0-9]{64}", assembly["sha256"])):
+                refs["content_assembly"] = {key: assembly[key] for key in ("total_chars", "received_chars", "sha256")}
+        success = {"tool": name, **refs, "scope": {key: args[key] for key in ("project_id", "requirement_id")
+                   if isinstance(args.get(key), str) and len(args[key]) <= 256}}
+        if success != {k: v for k, v in ledger.get("last_success", {}).items() if k != "at"}:
+            ledger["last_success"] = {**success, "at": time.time()}
+            ledger["last_agent_progress_at"] = time.time()
+            write_ledger(session_id, ledger)
+        return
+
+
+def rate_limit_response(value: Any) -> dict | None:
+    rows = list(response_objects(value))
+    limited = any(str(row.get("status", row.get("status_code", ""))) == "429"
+                  or row.get("code") in ("rate_limited", "mcp_overloaded")
+                  or row.get("reason_code") in ("rate_limited", "mcp_overloaded", "figma_rate_limited")
+                  for row in rows)
+    if not limited:
+        limited = bool(re.search(r"\b429\s+(?:Too Many Requests|TooManyRequests)\b", str(value), re.I))
+    if not limited:
+        return None
+    waits = []
+    for row in rows:
+        for key in ("retry_after", "retry_after_sec", "retry_after_seconds", "retry_after_ms"):
+            try:
+                seconds = float(row.get(key)) / (1000 if key.endswith("_ms") else 1)
+                if math.isfinite(seconds) and seconds > 0:
+                    waits.append(seconds)
+            except (ValueError, TypeError, OverflowError):
+                pass
+    return {"retry_after": max(waits) if waits else None, "hint_source": "server" if waits else "fallback"}
+
+
+def record_rate_limit(session_id: str, payload: dict) -> None:
+    if not marker_active(session_id) or not str(payload.get("tool_name", "")).startswith("mcp__mino__"):
+        return
+    args = payload.get("tool_input", {})
+    owner = read_json(marker_path(session_id)).get("agent_task_id")
+    if isinstance(args, dict) and owner and args.get("agent_task_id") not in (None, "", owner):
+        return
+    ledger = read_ledger(session_id)
+    limited = rate_limit_response(payload.get("tool_response"))
+    if limited is not None:
+        count = int(ledger.get("rate_limit", {}).get("consecutive", 0)) + 1
+        wait = limited["retry_after"] or min(60, 2 ** min(count, 6))
+        ledger["rate_limit"] = {"reason_code": "rate_limited", "tool": payload["tool_name"],
+            "consecutive": count, "retry_after": wait, "retry_at": time.time() + wait,
+            "observed_at": time.time(), "status": "blocked" if count >= 3 else "retrying",
+            "hint_source": limited["hint_source"], "blocked": count >= 3,
+            "business_verdict": "not_evaluated", "automatic_replay_allowed": False}
+        write_ledger(session_id, ledger)
+    elif ledger.get("rate_limit") and discovery_response(payload.get("tool_response")) is not None:
+        ledger.pop("rate_limit", None)
+        if ledger.get("stop_checkpoint", {}).get("facts", {}).get("rate_limit"):
+            ledger.pop("stop_checkpoint", None)
+        write_ledger(session_id, ledger)
+
+
 def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
     """Return only the explicitly bound local checkpoint and cache references."""
     key = session_key(session_id)
@@ -288,6 +454,7 @@ def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
     completed = checks.get("completed", {}) if checks.get("session_id") == session_id else {}
     valid = sorted(key for key, receipt in completed.items()
                    if isinstance(receipt, dict) and receipt.get("fingerprint") == fingerprint)
+    schemas = cached_schemas(completed, valid)
     return {
         "active": True, "session_id": session_id, "workflow_id": marker.get("workflow_id", ""),
         "agent_task_id": marker.get("agent_task_id", ""), "profile": marker.get("profile", ""),
@@ -298,9 +465,11 @@ def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
             "unknown_writes", "unresolved_writes", "agent_work", "last_agent_observation",
             "agent_dispatches", "agent_dispatch_capacity_exhausted",
             "startup_pending", "startup_phase", "startup_task_id", "startup_blocker",
-            "startup_previous_recovery",
+            "startup_previous_recovery", "last_success", "rate_limit",
         ) if key in ledger},
         "completed_discovery": valid[:256],
+        "schema_cache": schemas,
+        "next_tool": next_tool_hint(ledger),
         "cache_reference": str(session_checks_path(session_id, base)),
         "turn": turn_metrics(read_turn_state(session_id, base), ledger),
         "metrics": {key: ledger[key] for key in (
@@ -387,6 +556,21 @@ def compaction_recovery_context(session_id: str, base: Path | None = None) -> st
         parts.append(str(len(pending)) + " original dispatch receipt(s) remain; read them via recovery_actions.")
     if actions:
         parts.append("recovery_actions=" + json.dumps(actions[:2], ensure_ascii=False)[:600])
+    schemas = context.get("schema_cache", {})
+    if schemas:
+        # Full schemas stay on disk; only exact names and hashes enter model context.
+        hashes = {}
+        for name, row in schemas.items():
+            candidate = {**hashes, name: row["schema_hash"]}
+            if len(json.dumps(candidate, ensure_ascii=False)) > 3500:
+                break
+            hashes = candidate
+        parts.append("cached_schema_hashes=" + json.dumps(hashes, ensure_ascii=False)
+                     + "; use tool_invoke with these hashes. Read inputSchema via agent_context.py cache --name <name>"
+                       " if needed, not tool_search; refresh only the tool returning tool_schema_changed.")
+    if checkpoint.get("last_success"):
+        parts.append("last_success=" + json.dumps(checkpoint["last_success"], ensure_ascii=False))
+    parts.append("next_tool=" + json.dumps(context.get("next_tool", {}), ensure_ascii=False))
     parts.append("Metrics (not context limits): tool_calls=" + str(budget.get("tool_calls", 0))
                  + " text_chars=" + str(budget.get("tool_text_chars", 0))
                  + " elapsed_seconds=" + str(budget.get("budget_elapsed_seconds", 0)) + ".")
@@ -644,7 +828,9 @@ def agent_watchdog_note(ledger: dict) -> str:
     if not waiting and now - last >= NO_PROGRESS_SECONDS:
         return ("[Mino no-progress checkpoint] No evidence-backed Agent progress for 5 minutes. "
                 "Show actual authored/debugged/formally judged counts and the specific missing dependency. "
-                "Keep original requests and unknown writes; do not restart planning or publish PASS.")
+                "Keep original requests and unknown writes; do not restart planning or publish PASS. "
+                "last_success=" + json.dumps(ledger.get("last_success"), ensure_ascii=False)
+                + "; next_tool=" + json.dumps(next_tool_hint(ledger), ensure_ascii=False))
     if not ledger.get("first_dispatch_at") and now - start >= STARTUP_NOTICE_SECONDS:
         return ("[Mino startup delayed] No first Scout dispatch recorded after 2 minutes. "
                 "Explain the exact missing binding/prerequisite with evidence, or perform the first "
@@ -1386,6 +1572,8 @@ def record_report_receipt(session_id: str, query: dict, response: Any) -> None:
 
 def checkpoint_facts(ledger: dict, note: str) -> dict:
     return {"stop_reason": note, "evidence_status": "not_verified_by_hook",
+            "last_success": ledger.get("last_success"), "next_tool": next_tool_hint(ledger),
+            "rate_limit": ledger.get("rate_limit"),
             **{key: ledger.get(key) for key in (
                 "agent_task_id", "startup_task_id", "startup_phase", "startup_workflow_id", "startup_pending", "startup_blocker", "current_phase", "next_action", "next_units", "reason",
                 "execution_query", "execution_task_id", "execution_client_request_id", "execution_revision", "execution_state",
@@ -1460,6 +1648,8 @@ def stop_allowed(ledger: dict) -> tuple[bool, str]:
     """Return (allow_stop, note)."""
     if ledger.get("awaiting_classification") or not marker_active(ledger.get("session_id", "")):
         return True, ""
+    if ledger.get("rate_limit", {}).get("blocked"):
+        return True, "Mino sustained rate limit; deliver a non-final blocked receipt with retry_after and original IDs. Do not replay writes."
     marker = read_json(marker_path(ledger.get("session_id", "")))
     if ledger.get('startup_pending'):
         if ledger.get('unknown_writes') or ledger.get('unresolved_writes') or ledger.get('external_blocked'):
@@ -1633,7 +1823,7 @@ def schema_changed(value: Any, depth: int = 0) -> bool:
             return value.strip() == 'tool_schema_changed'
     if not isinstance(value, dict):
         return False
-    if any(value.get(key) == 'tool_schema_changed' for key in ('reason_code', 'error', 'message')):
+    if any(value.get(key) == 'tool_schema_changed' for key in ('code', 'reason_code', 'error', 'message')):
         return True
     if any(schema_changed(value.get(key), depth + 1) for key in ('data', 'result', 'error')):
         return True
@@ -1651,7 +1841,10 @@ def record_discovery(payload: dict) -> None:
         path = session_checks_path(session_id)
         checks = read_json(path)
         if checks.get('session_id') == session_id:
-            checks['completed'] = {key: receipt for key, receipt in checks.get('completed', {}).items() if not key.startswith('schema:')}
+            name = str(effective_tool(payload).get('tool_name') or '').removeprefix('mcp__mino__')
+            stale = {row['identity'] for tool, row in cached_schemas(checks.get('completed', {}),
+                list(checks.get('completed', {}))).items() if tool == name}
+            checks['completed'] = {key: receipt for key, receipt in checks.get('completed', {}).items() if key not in stale}
             atomic_write(path, checks)
     if not identity:
         return

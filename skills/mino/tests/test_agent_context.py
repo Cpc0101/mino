@@ -248,6 +248,38 @@ class AgentContextTests(unittest.TestCase):
             "cache", "--identity", identity], check=True, text=True, capture_output=True)
         self.assertEqual(json.loads(result.stdout)["result"]["schema_hash"], "fixed-schema")
 
+    def test_rate_limit_cooldown_blocked_receipt_and_task_switch(self):
+        for index in range(3):
+            self.hook('mcp__mino__cli_query', {'agent_task_id': 'owner'}, {'isError': True,
+                'content': [{'type': 'text', 'text': json.dumps({'ok': False, 'code': 'rate_limited',
+                    'data': {'detail': {'retry_after': 7}}})}]})
+        ledger = json.loads(self.path.read_text())
+        self.assertEqual(ledger['rate_limit']['retry_after'], 7)
+        self.assertEqual(ledger['rate_limit']['status'], 'blocked')
+        self.assertEqual(self.pre('mcp__mino__cli_query', {})['permissionDecision'], 'deny')
+        self.assertNotIn('permissionDecision', self.pre('functions.exec_command', {'cmd': 'echo local'}))
+        with mock.patch.object(guard._STATE, 'marker_active', return_value=True):
+            allowed, note = guard._STATE.stop_allowed(ledger)
+        self.assertTrue(allowed)
+        self.assertIn('blocked receipt', note)
+        guard.set_session(self.hooks, 'fixture', False)
+        self.assertNotIn('permissionDecision', self.pre('mcp__mino__cli_query', {}))
+        self.assertFalse(guard._STATE.compact_agent_context('fixture', self.base)['active'])
+
+    def test_transport_429_fallback_backoff_and_success_reset(self):
+        state = guard._STATE
+        self.assertEqual(state.rate_limit_response('exceeded retry limit, last status: 429 Too Many Requests')['hint_source'], 'fallback')
+        self.hook('mcp__mino__cli_query', {}, 'exceeded retry limit, last status: 429 Too Many Requests')
+        self.assertEqual(json.loads(self.path.read_text())['rate_limit']['retry_after'], 2)
+        self.hook('mcp__mino__cli_query', {}, {'ok': True, 'data': {'complete': True}})
+        self.assertNotIn('rate_limit', json.loads(self.path.read_text()))
+
+    def test_exact_next_tool_in_checkpoint_is_preserved(self):
+        data = {**self.data(), 'next_tool': {'tool': 'quality_document_get', 'arguments': {'revision_id': 'dr'}}}
+        agent_context.checkpoint(self.base, 'fixture', data)
+        view = guard._STATE.compact_agent_context('fixture', self.base)
+        self.assertEqual(view['next_tool'], data['next_tool'])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,8 +25,18 @@ def main() -> int:
 def handle(payload: dict, session_id: str) -> int:
     payload = state.effective_tool(payload)
     state.record_discovery(payload)
+    state.record_rate_limit(session_id, payload)
+    state.record_success(session_id, payload)
     state.record_tool_cost(session_id, payload)
     state.record_agent_observation(session_id, payload)
+    if state.marker_active(session_id) and state.rate_limit_response(payload.get("tool_response")) is not None:
+        rate = state.read_ledger(session_id).get("rate_limit")
+        if rate:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                "additionalContext": "[Mino rate limit] Wait before the next MCP call; do not replay writes. "
+                + ("Deliver a non-final blocked receipt; " if rate.get("blocked") else "")
+                + json.dumps(rate, ensure_ascii=False)}}, ensure_ascii=False))
+        return 0
     tool_name = str(payload.get("tool_name") or "")
     if not tool_name.startswith("mcp__mino__"):
         return 0
