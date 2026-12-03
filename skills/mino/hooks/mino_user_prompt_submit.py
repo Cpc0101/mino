@@ -28,7 +28,10 @@ def handle(payload: dict, session_id: str) -> int:
     identity = (
         "[Mino turn identity] Real client session_id=" + json.dumps(session_id, ensure_ascii=False)
         + ". Classify the CURRENT user request; this identity does not activate business testing. "
-        "Only for explicit QA, once the workflow binding is verified and before substantive execution, use "
+        "Only after explicit NEW QA classification, if hooks are installed/trusted, first arm "
+        "install_codex_guard.py --activate-startup-session " + shlex.quote(session_id)
+        + " with explicit --profile testing or execute-only BEFORE preflight/registration. This only protects startup, "
+        "does not bind/dispatch or resume a workflow. Then, once the workflow binding is verified and before substantive execution, use "
         "install_codex_guard.py --activate-session " + shlex.quote(session_id)
         + " with the verified --workflow-id and explicit --profile testing or execute-only. "
         "For a confirmed same-task resume retain its saved profile, source, ordering and recovery IDs; "

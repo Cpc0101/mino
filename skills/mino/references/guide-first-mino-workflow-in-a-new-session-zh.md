@@ -32,3 +32,14 @@ python3 "<mino-skill-dir>/scripts/install_routing_policy.py" --check
 6. 预检结果为 `current`、`unknown` 或本机未安装时，按实际结果继续判断当前任务需要 MCP、CLI 还是首次安装；`unknown` 必须如实说明。
 
 > `0.1.15` 及更早版本还没有这个统一入口，无法由本技能自动完成首次预检。先按 `update-skills` 引导安装一次 `0.1.16+`，安装同样由 Agent 在用户确认后执行，不要求用户复制命令；再新开会话，之后才由启动门禁自动检查。
+
+
+新明确 QA 且 hooks 当前/已信任时，预检前显式 `install_codex_guard.py --activate-startup-session <真实session-id> --profile testing|execute-only`；仅保护启动空窗，不声明工作流、派单或恢复旧任务。真实预检阻塞用 `--checkpoint-startup-session` 带 reason/next-action/evidence 记录精确非最终检查点；可选更新和无关旧候选 not_found 不是阻塞。核验当前工作流后再 --activate-session 显式提升；阶段、绑定、实际接受的推进均到位后移交原长任务续接保护。
+
+## 必需依赖与可选维护
+
+发现更新不等于运行环境不可用。用户拒绝/禁止技能、Scout、hooks 可选更新时保留安装版本，如实报告 unknown，核验实际必需 MCP/Scout 依赖正常即可继续。已批准替换技能且需要新会话时才形成真实检查点，不是完成。必需 OAuth/MCP/Scout 故障记录实际错误并走 onboarding，不绕过认证/目标自动化。
+
+已知任务用 agent_task_get，不扫描无关旧看板；agent_task_list 用实际 schema 支持的 detail=summary、小 limit 和 next_offset/has_more。response_too_large 缩小查询，不重复相同大请求。可选旧候选 not_found 不影响成功登记的当前任务；当前必需绑定缺失要恢复，不能猜 ID。429 遵循服务端退避；写结果省略保留原 ID 回读，不重放。
+
+云端登记前真实必需依赖/同意阻塞，只能在活动启动轮次用 `install_codex_guard.py --checkpoint-startup-session <真实session-id> --reason <实际错误> --next-action <解阻条件> --evidence <真实工具或文件引用>` 记录，并发送 Stop 要求的精确非最终检查点。不建/关云端任务。exec runner 使用 --require-startup 而无云端登记时仍返回非零：明确启动检查点，不是业务完成。

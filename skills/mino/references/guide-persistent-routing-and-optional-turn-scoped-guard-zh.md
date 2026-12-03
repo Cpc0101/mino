@@ -24,3 +24,12 @@ Prompt hook 为启动提供真实客户端会话 ID，不创建标记/账本、�
 预算/停滞退出和真实阻塞都要求身份/事实绑定的可见检查点回执。遵循 Stop 响应的 `mino_checkpoint` JSON 结构，精确保留 `checkpoint_id`、`workflow_id`、`state_token`、`facts`、`final=false`；填写实际执行、确认回写、剩余范围、解阻条件四个事实摘要字段，在最终回复中附上 JSON。未知执行/回写必须明确写未验证/未确认。该回执只确认事实交接，不是业务 PASS 证据。封存的 `agent_workflow_report(final=false)` 保留为报告证据，不能替代可见交接。两次纠正仍不确认则保留 `stop_checkpoint.status=unconfirmed`，明确展示 guard 交接失败，不伪装交付成功；显式人工续跑前阻止继续业务动作。任务切换/停用/过期优先，不重置预算、不取消执行器、不重放写操作。
 
 部分 execution_state 投影保留全部原未知写/活动 attempt 身份；只有完整权威投影才能清除未出现的身份。所有 hook 事件与显式激活/停用使用同一 session 的跨进程/线程事务锁，覆盖标记、预算、等待、续接、恢复状态的完整读改写；仅原子替换文件不是事务。全新激活拒绝空 workflow 或缺少显式 profile；只读查询不能种下或激活工作流绑定。安装检查只能验证文件，不能证明 hooks 已信任且正在运行。
+
+
+新明确 QA 且 hooks 当前/已信任时，预检前显式 `install_codex_guard.py --activate-startup-session <真实session-id> --profile testing|execute-only`；仅保护启动空窗，不声明工作流、派单或恢复旧任务。真实预检阻塞用 `--checkpoint-startup-session` 带 reason/next-action/evidence 记录精确非最终检查点；可选更新和无关旧候选 not_found 不是阻塞。核验当前工作流后再 --activate-session 显式提升；阶段、绑定、实际接受的推进均到位后移交原长任务续接保护。
+
+## 启动保护与显式提升
+
+启动不能靠只读响应激活。阶段、归属明确的绑定、实际接受的推进到位才移交工作流续接；get/list/link、心跳与 execution(action=query) 不解除 Stop。显式提升保留启动账本。新启动先归档旧工作流恢复信息，不自动沿用；重复启用活动启动不重置预算。
+
+尚无 workflow ID 时也保留上下文/时间/停滞上限与精确非最终检查点，用空 ID，不编造。--checkpoint-startup-session 记录真实预检阻塞，不改云端/业务状态。任务切换、失活和过期解除拦截。文件检查不证明 hooks 信任/运行；本次源码修改未安装它们。

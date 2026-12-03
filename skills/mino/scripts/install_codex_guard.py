@@ -296,6 +296,68 @@ def _remove(hooks_path: Path) -> dict[str, Any]:
 SESSION_PROFILES = {"": "testing", "testing": "testing", "execute-only": "execute-only"}
 
 
+def set_startup_session(hooks_path: Path, session_id: str, profile: str, task_id: str = '') -> dict:
+    """Explicit QA classification arms startup only; it is not a verified workflow binding."""
+    if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512:
+        raise ValueError('A real client session ID is required')
+    if profile not in {'testing', 'execute-only'} or not isinstance(task_id, str) or len(task_id) > 128:
+        raise ValueError('Startup needs an explicit QA profile and valid optional task ID')
+    if inspect_guard(hooks_path)['state'] != 'current':
+        raise ValueError('Install/refresh and trust hooks before claiming startup protection')
+    base = default_script_path(hooks_path).parent
+    with _STATE.session_transaction(session_id, base):
+        key = hashlib.sha256(session_id.encode()).hexdigest() + '.json'
+        path, ledger_path = base / 'mino-test-sessions' / key, base / 'mino-test-runs' / key
+        ledger = _read_json(ledger_path) if ledger_path.exists() else {}
+        previous = _read_json(path) if path.exists() else {}
+        active = (previous.get('session_id') == session_id and
+                  time.time() < previous.get('expires_at', 0) <= time.time() + 86400)
+        if active and previous.get('scope') == 'startup':
+            if previous.get('profile') != profile or (task_id and previous.get('agent_task_id') not in ('', task_id)):
+                raise ValueError('Detach/reclassify before replacing an active startup task')
+            return {'state': 'startup', 'session_id': session_id, 'changed': False}
+        if active and previous.get('workflow_id'):
+            raise ValueError('An active verified workflow must not be replaced by startup activation')
+        if ledger.get('workflow_id'):
+            archive = ledger_path.parent / (ledger_path.stem + '.workflows') / (
+                hashlib.sha256(ledger['workflow_id'].encode()).hexdigest() + '.json')
+            _atomic_write(archive, json.dumps(ledger) + '\n', 0o600)
+            ledger = {'session_id': session_id, 'startup_previous_recovery': str(archive)}
+        ledger.pop('startup_blocker', None)
+        ledger.update(session_id=session_id, workflow_id='', startup_pending=True, startup_task_id=task_id,
+            startup_phase='preflight', startup_workflow_id='', startup_progress=False,
+            awaiting_classification=False, suspended_profile=profile, continuations=0,
+            stagnant_continuations=0, tool_calls=0, tool_text_chars=0, budget_started_at=time.time())
+        ledger.pop('stop_checkpoint', None)
+        _atomic_write(ledger_path, json.dumps(ledger) + '\n', 0o600)
+        _atomic_write(path, json.dumps({'session_id': session_id, 'profile': profile, 'scope': 'startup',
+            'agent_task_id': task_id, 'expires_at': time.time() + 86400}) + '\n', 0o600)
+        return {'state': 'startup', 'session_id': session_id, 'changed': True,
+                'workflow_binding_verified': False, 'execution_authorized': False}
+
+
+def record_startup_checkpoint(hooks_path: Path, session_id: str, reason: str, next_action: str, evidence: list[str]) -> dict:
+    if (not reason.strip() or not next_action.strip() or not evidence
+            or len(reason) > 2000 or len(next_action) > 2000
+            or any(not item.strip() or len(item) > 2000 for item in evidence)):
+        raise ValueError('An actual startup blocker requires reason, next_action and concrete evidence references')
+    base = default_script_path(hooks_path).parent
+    with _STATE.session_transaction(session_id, base):
+        key = hashlib.sha256(session_id.encode()).hexdigest() + '.json'
+        marker_path, ledger_path = base / 'mino-test-sessions' / key, base / 'mino-test-runs' / key
+        marker = _read_json(marker_path) if marker_path.exists() else {}
+        ledger = _read_json(ledger_path) if ledger_path.exists() else {}
+        if (marker.get('session_id') != session_id or not ledger.get('startup_pending')
+                or ledger.get('awaiting_classification') or not time.time() < marker.get('expires_at', 0)):
+            raise ValueError('No active explicitly classified startup in this session')
+        ledger['startup_blocker'] = {'status': 'checkpoint', 'summary': reason,
+                                    'next_action': next_action, 'evidence': evidence}
+        _atomic_write(ledger_path, json.dumps(ledger) + '\n', 0o600)
+        return {'contract': 'startup_checkpoint.v1', 'session_id': session_id,
+                'task_id': ledger.get('startup_task_id', ''), 'final': False,
+                'business_verdict': 'not_evaluated', 'checkpoint': ledger['startup_blocker']}
+
+
 def set_session(hooks_path: Path, session_id: str, active: bool, profile: str = "", workflow_id: str = "", task_id: str = "") -> dict[str, Any]:
     if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512:
         raise ValueError("需要客户端提供的非空 session_id（最长512字符）")
@@ -322,11 +384,19 @@ def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, 
             return {}
     ledger = session_state(ledger_path)
     previous = session_state(path)
+    startup = dict(ledger) if previous.get("scope") == "startup" else {}
     now = time.time()
     expires = previous.get("expires_at")
     was_active = (previous.get("session_id") == session_id
                   and type(expires) in (int, float) and now < expires <= now + 86400)
     if active:
+        promoting_startup = bool(was_active and startup.get("startup_pending"))
+        if promoting_startup:
+            expected_task = startup.get("startup_task_id") or previous.get("agent_task_id")
+            if task_id and expected_task and task_id != expected_task:
+                raise ValueError("Detach/reclassify before replacing the current startup task")
+            if profile and profile != previous.get("profile"):
+                raise ValueError("Detach/reclassify before changing the current startup profile")
         saved_binding = ledger.get("workflow_id") or previous.get("workflow_id") or ""
         if not (workflow_id or saved_binding):
             raise ValueError("Fresh activation requires a verified nonempty --workflow-id and explicit --profile")
@@ -356,6 +426,8 @@ def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, 
                 ledger = archived
             else:
                 ledger = {"session_id": session_id, "workflow_id": workflow_id, "required": False}
+        if startup and (not task_id or not startup.get("startup_task_id") or task_id == startup["startup_task_id"]):
+            ledger.update(startup)
         needs_fresh_checkpoint = ledger.get("session_id") != session_id or ledger.get("workflow_id") != binding
         ledger.update(session_id=session_id, workflow_id=binding)
         if profile != (ledger.get("suspended_profile") or saved_profile):
@@ -363,16 +435,17 @@ def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, 
             # continuation. Source, ordering, run IDs and unknown writes survive.
             ledger["execution_checkpoint"] = False
         payload = {"session_id": session_id, "expires_at": time.time() + 86400, "profile": profile}
-        bound_task = task_id or (saved_task if not new_binding else "")
+        bound_task = task_id or (saved_task if not new_binding or promoting_startup else "")
         if bound_task:
             payload["agent_task_id"] = bound_task
             ledger["agent_task_id"] = bound_task
         if binding:
             payload["workflow_id"] = binding
         if new_binding or not was_active or needs_fresh_checkpoint or ledger.get("awaiting_classification"):
-            ledger.update(continuations=0, stagnant_continuations=0, tool_calls=0,
-                          tool_text_chars=0, recovery_no_progress_reads=0, budget_started_at=time.time(),
-                          checkpoint_pending=bool(binding))
+            if not promoting_startup:
+                ledger.update(continuations=0, stagnant_continuations=0, tool_calls=0,
+                              tool_text_chars=0, recovery_no_progress_reads=0, budget_started_at=time.time())
+            ledger["checkpoint_pending"] = bool(binding)
             ledger.pop("stop_notice_sent", None)
             ledger.pop("stop_checkpoint", None)
             (ledger_path.parent / f"{ledger_path.stem}.discovery.json").unlink(missing_ok=True)
@@ -402,6 +475,8 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--check", action="store_true", help="只读检查（默认）")
     action.add_argument("--apply", action="store_true", help="安装或刷新 Mino hooks")
     action.add_argument("--remove", action="store_true", help="移除 Mino hooks，保留其他 hooks")
+    action.add_argument("--checkpoint-startup-session", metavar="SESSION_ID", help="记录真实预检阻塞，不关闭/派发工作流")
+    action.add_argument("--activate-startup-session", metavar="SESSION_ID", help="明确QA分类后保护预检/登记空窗，不绑定或恢复工作流")
     action.add_argument("--activate-session", metavar="SESSION_ID", help="仅开启指定测试会话，最长24小时")
     action.add_argument("--deactivate-session", metavar="SESSION_ID", help="结束或切换任务时关闭指定会话保护")
     parser.add_argument("--path", default="", help="hooks.json 路径，默认 $CODEX_HOME/hooks.json")
@@ -409,12 +484,24 @@ def main(argv: list[str] | None = None) -> int:
                         help="会话 profile：execute-only 阻断重读来源/重初始化/重进分析")
     parser.add_argument("--workflow-id", default="", help="Explicit workflow binding; omitted on same-task resume")
     parser.add_argument("--task-id", default="", help="Original business task ID for same-task audited mode synchronization")
+    parser.add_argument('--reason', default='', help='Actual preflight blocker, not optional historical lookup failure')
+    parser.add_argument('--next-action', default='', help='Concrete unblock condition/next action')
+    parser.add_argument('--evidence', action='append', default=[], help='Actual tool error or file evidence reference')
     args = parser.parse_args(argv)
     target = Path(args.path).expanduser() if args.path else default_hooks_path()
     try:
-        if (args.profile or args.workflow_id or args.task_id) and not args.activate_session:
+        if (args.profile or args.workflow_id or args.task_id) and not (args.activate_session or args.activate_startup_session):
             raise ValueError("--profile / --workflow-id / --task-id 只能与 --activate-session 一起使用")
-        if args.activate_session:
+        if (args.reason or args.next_action or args.evidence) and not args.checkpoint_startup_session:
+            raise ValueError('Checkpoint facts require --checkpoint-startup-session')
+        if args.checkpoint_startup_session:
+            result = record_startup_checkpoint(target, args.checkpoint_startup_session,
+                                              args.reason, args.next_action, args.evidence)
+        elif args.activate_startup_session:
+            if args.workflow_id:
+                raise ValueError('Startup activation cannot claim a workflow binding; use --activate-session after verification')
+            result = set_startup_session(target, args.activate_startup_session, args.profile, args.task_id)
+        elif args.activate_session:
             result = set_session(target, args.activate_session, True, args.profile, args.workflow_id, args.task_id)
         elif args.deactivate_session:
             result = set_session(target, args.deactivate_session, False)

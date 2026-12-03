@@ -232,6 +232,8 @@ def activate(session_id: str, workflow_id: str = "") -> None:
     payload = {"session_id": session_id, "expires_at": time.time() + MARKER_TTL_SECONDS}
     if previous.get("profile") in {"execute-only", "testing"}:
         payload["profile"] = previous["profile"]
+    if previous.get("scope") == "startup":
+        payload["scope"] = "startup"
     if previous.get("agent_task_id"):
         payload["agent_task_id"] = previous["agent_task_id"]
     if workflow_id:
@@ -300,6 +302,114 @@ def successful_agent_task(value: Any, success: bool = False, depth: int = 0) -> 
         if found is not None:
             return found
     return None
+
+
+def find_startup_receipt(value: Any, success: bool = False, depth: int = 0) -> dict | None:
+    if depth > 8:
+        return None
+    if isinstance(value, str):
+        parsed = _parse(value)
+        return find_startup_receipt(parsed, success, depth + 1) if not isinstance(parsed, str) else None
+    if isinstance(value, dict):
+        if failed_envelope(value):
+            return None
+        success = success or value.get('ok') is True or value.get('isError') is False or value.get('code') == 200
+        protocol = value.get('startup_protocol')
+        task_id = value.get('agent_task_id') or value.get('task_id')
+        if (success and isinstance(protocol, dict) and protocol.get('contract') == 'agent_startup.v1'
+                and task_id and protocol.get('task_id') == task_id):
+            return protocol
+        items = [value[k] for k in ('data', 'result', 'structuredContent', 'content', 'text') if k in value]
+    elif isinstance(value, list):
+        items = value[:64]
+    else:
+        return None
+    for item in items:
+        found = find_startup_receipt(item, success, depth + 1)
+        if found:
+            return found
+    return None
+
+
+@session_locked
+def record_startup_response(session_id: str, payload: dict) -> None:
+    """Only an explicitly armed current turn may consume startup lifecycle receipts."""
+    if not marker_active(session_id):
+        return
+    marker, ledger = read_json(marker_path(session_id)), read_ledger(session_id)
+    if ledger.get('awaiting_classification') or not ledger.get('startup_pending'):
+        return
+    before = (ledger.get('startup_phase'), ledger.get('startup_workflow_id'), ledger.get('startup_progress'))
+    name = str(payload.get('tool_name', '')).removeprefix('mcp__mino__')
+    args = payload.get('tool_input') or {}
+    response = payload.get('tool_response')
+    if not isinstance(args, dict):
+        return
+    view = successful_agent_task(response)
+    expected = ledger.get('startup_task_id') or marker.get('agent_task_id')
+    if name == 'agent_task_start' and view and view.get('source') == 'external_agent':
+        if view['task_id'] != args.get('task_id') or (expected and expected != view['task_id']):
+            return
+        expected = ledger['startup_task_id'] = view['task_id']
+        marker['agent_task_id'] = expected
+        atomic_write(marker_path(session_id), marker)
+        ledger['startup_phase'] = 'registered'
+    if not expected or (args.get('agent_task_id') or args.get('task_id')) != expected:
+        return
+    if view and view['task_id'] == expected:
+        if view.get('startup_delivered'):
+            ledger['startup_phase'] = 'announced'
+        if view.get('startup_delivered') and view.get('phase') and view.get('next_action'):
+            ledger['startup_phase'] = 'phase_reported'
+        protocols = view.get('startup_protocol') or {}
+        ids = protocols.get('workflow_ids') or [r['id'] for r in view.get('links', [])
+            if r.get('kind') == 'workflow' and r.get('relation', 'scope') == 'scope']
+        if ids and ledger.get('startup_phase') == 'phase_reported':
+            ledger['startup_workflow_id'] = ids[0]
+            ledger['startup_phase'] = 'workflow_bound'
+        if protocols.get('startup_ready') is True:
+            ledger['startup_progress'] = True
+        status = view.get('reported_status', view.get('status'))
+        if (status == 'completed' and bool(view.get('activity_plan')) and set(view.get('activity_plan') or []) <= {'analysis', 'case_design'}
+                and view.get('startup_delivered') and view.get('phase') and view.get('next_action')
+                and any(r.get('kind') == 'design_baseline' and r.get('relation', 'scope') == 'scope'
+                        for r in view.get('links', []))):
+            ledger.update(startup_pending=False, terminal=True, required=False)
+            write_ledger(session_id, ledger)
+            deactivate(session_id)
+            return
+        if status in {'waiting_user', 'paused', 'failed', 'cancelled'}:
+            ledger['startup_blocker'] = {'status': status, 'summary': args.get('summary', ''),
+                                        'next_action': args.get('next_action', '')}
+    protocol = find_startup_receipt(response)
+    if protocol and protocol['task_id'] == expected:
+        ids = protocol.get('workflow_ids') or []
+        if protocol.get('phase_reported') and ids and protocol.get('stage') in {'workflow_bound', 'progressing'}:
+            ledger.update(startup_phase='workflow_bound', startup_workflow_id=ids[0])
+        receipt = protocol.get('progress_receipt') or {}
+        if protocol.get('startup_ready') and receipt.get('workflow_id') in ids:
+            ledger['startup_progress'] = True
+    # A query can verify the already explicitly bound workflow, never arm/promote a turn.
+    if marker.get('workflow_id') and args.get('workflow_id') == marker['workflow_id']:
+        flow = find_execution_view(response) or find_continuation(response)
+        if flow and flow.get('workflow_id') == marker['workflow_id']:
+            ledger['startup_workflow_id'] = marker['workflow_id']
+            if ledger.get('startup_phase') == 'phase_reported':
+                ledger['startup_phase'] = 'workflow_bound'
+        if (name in {'agent_workflow_start', 'agent_workflow_plan', 'agent_workflow_draft',
+                     'agent_workflow_context', 'agent_workflow_execution', 'debug_case_execute', 'case_run'}
+                and not (name == 'agent_workflow_execution' and (args.get('execution') or {}).get('action') == 'query')
+                and flow and flow.get('workflow_id') == marker['workflow_id']
+                and discovery_response(response) is not None and not discovery_failed(response)):
+            ledger['startup_progress'] = True
+    if (ledger.get('startup_progress') and ledger.get('startup_phase') == 'workflow_bound'
+            and marker.get('workflow_id') == ledger.get('startup_workflow_id')):
+        ledger['startup_pending'] = False
+    if before != (ledger.get('startup_phase'), ledger.get('startup_workflow_id'), ledger.get('startup_progress')):
+        ledger['stagnant_continuations'] = 0
+        ledger.pop('stop_checkpoint', None)
+    write_ledger(session_id, ledger)
+
 
 
 @session_locked
@@ -674,6 +784,15 @@ def recovery_context(ledger: dict) -> str:
 
 
 def stop_reason(ledger: dict) -> str:
+    if ledger.get('startup_pending'):
+        return ('[Mino same-turn startup incomplete] stage=' + str(ledger.get('startup_phase', 'preflight'))
+            + '; current task=' + str(ledger.get('startup_task_id', 'not_registered'))
+            + '. Continue the authorized startup now: preflight once, actual task registration, commentary '
+              '(not final_answer), delivery event with phase/next_action, verify current owned workflow, '
+              'explicitly promote --activate-session with real workflow/task/profile, then perform the '
+              'bounded preparation/authoring/debug/formal next action. A successful list/get/link or heartbeat '
+              'alone is not progress. Do not reuse unrelated old tasks or replay unknown writes. '
+              'Real blockers/budgets require the exact non-final checkpoint, not a completion promise.')
     if ledger.get("checkpoint_pending"):
         return (
             "[Mino fresh checkpoint required] This turn was explicitly bound to workflow_id="
@@ -749,7 +868,7 @@ def record_report_receipt(session_id: str, query: dict, response: Any) -> None:
 def checkpoint_facts(ledger: dict, note: str) -> dict:
     return {"stop_reason": note, "evidence_status": "not_verified_by_hook",
             **{key: ledger.get(key) for key in (
-                "agent_task_id", "current_phase", "next_action", "next_units", "reason",
+                "agent_task_id", "startup_task_id", "startup_phase", "startup_workflow_id", "startup_pending", "startup_blocker", "current_phase", "next_action", "next_units", "reason",
                 "execution_query", "execution_task_id", "execution_client_request_id", "execution_revision", "execution_state",
                 "execution_required_action", "rerun_recovery_context", "client_request_id", "writeback_request_id",
                 "unresolved_writes", "unknown_writes", "active_attempts", "checkpoint_pending", "checkpoint_report")}}
@@ -780,9 +899,9 @@ def checkpoint_acknowledged(message: Any, checkpoint: dict) -> bool:
 def checkpoint_stop(session_id: str, ledger: dict, note: str, message: Any) -> dict:
     facts = checkpoint_facts(ledger, note)
     checkpoint = ledger.get("stop_checkpoint", {})
-    if (checkpoint.get("facts") != facts or checkpoint.get("workflow_id") != ledger.get("workflow_id")
+    if (checkpoint.get("facts") != facts or checkpoint.get("workflow_id") != ledger.get("workflow_id", "")
             or checkpoint.get("state_token") != ledger.get("state_token", "")):
-        checkpoint = {"checkpoint_id": os.urandom(16).hex(), "workflow_id": ledger["workflow_id"],
+        checkpoint = {"checkpoint_id": os.urandom(16).hex(), "workflow_id": ledger.get("workflow_id", ""),
                       "state_token": ledger.get("state_token", ""), "facts": facts,
                       "status": "requested", "corrections": 0}
     if checkpoint_acknowledged(message, checkpoint):
@@ -795,7 +914,7 @@ def checkpoint_stop(session_id: str, ledger: dict, note: str, message: Any) -> d
         ledger["stop_checkpoint"] = checkpoint
         write_ledger(session_id, ledger)
         return {"systemMessage": "Mino checkpoint receipt remains UNCONFIRMED after bounded corrections. "
-                "Work is unfinished; no delivery/PASS was recorded. Retain workflow_id=" + ledger["workflow_id"]
+                "Work is unfinished; no delivery/PASS was recorded. Retain workflow_id=" + ledger.get("workflow_id", "")
                 + " for explicit human resume. This is a client guard handoff failure, not test completion. "
                 "Unknown execution/writeback is not verified/confirmed. Retained non-final checkpoint="
                 + json.dumps({k: checkpoint[k] for k in (
@@ -819,6 +938,17 @@ def stop_allowed(ledger: dict) -> tuple[bool, str]:
     if ledger.get("awaiting_classification") or not marker_active(ledger.get("session_id", "")):
         return True, ""
     marker = read_json(marker_path(ledger.get("session_id", "")))
+    if ledger.get('startup_pending'):
+        if ledger.get('unknown_writes') or ledger.get('unresolved_writes') or ledger.get('external_blocked'):
+            return True, 'Mino startup has unresolved execution/write state; retain original IDs and deliver a non-final checkpoint, never replay.'
+        note = budget_note(ledger)
+        if note:
+            return True, note
+        if ledger.get('startup_blocker'):
+            return True, 'Mino startup is explicitly blocked; retain task identity and deliver a non-final checkpoint.'
+        if int(ledger.get('stagnant_continuations') or 0) >= MAX_STAGNANT_CONTINUATIONS:
+            return True, 'Mino startup made no progress after bounded correction; record concrete missing stage and unblock condition.'
+        return False, ''
     if not marker.get("workflow_id") or marker["workflow_id"] != ledger.get("workflow_id"):
         return True, ""
     if ledger.get("checkpoint_pending"):
