@@ -168,6 +168,10 @@ def main() -> int:
     if continuation.session_key(session_id) is None:
         return 0
     with continuation.session_transaction(session_id):
+        try:
+            continuation.record_turn_tool(session_id, payload)
+        except (OSError, ValueError):
+            pass
         return handle(payload)
 
 
@@ -241,14 +245,16 @@ def handle(payload: dict) -> int:
                 "permissionDecisionReason": reason,
             }
         }, ensure_ascii=False))
-    elif not reporting:
-        note = continuation.agent_watchdog_note(ledger)
-        if note and time.time() - ledger.get("last_watchdog_notice_at", 0) >= 60:
-            ledger["last_watchdog_notice_at"] = time.time()
-            continuation.write_ledger(payload["session_id"], ledger)
-            print(json.dumps({"hookSpecificOutput": {
-                "hookEventName": "PreToolUse", "additionalContext": note,
-            }}, ensure_ascii=False))
+    else:
+        continuation.record_dispatch_intent(payload["session_id"], payload)
+        if not reporting:
+            note = continuation.agent_watchdog_note(ledger)
+            if note and time.time() - ledger.get("last_watchdog_notice_at", 0) >= 60:
+                ledger["last_watchdog_notice_at"] = time.time()
+                continuation.write_ledger(payload["session_id"], ledger)
+                print(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse", "additionalContext": note,
+                }}, ensure_ascii=False))
     return 0
 
 

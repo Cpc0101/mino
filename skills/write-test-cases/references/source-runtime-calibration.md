@@ -1,23 +1,24 @@
+## Source and execution-path calibration
 
-## 来源与执行路径校准
+[中文参考](source-runtime-calibration-zh.md). English is the maintained agent reference.
 
-- 业务验收与操作映射分开：角色、权限、入口、文案、布局是否为验收项必须来自锁定原文。换入口只允许非验收路径，不能用管理员、API或其他对象替代原触发。
-- 实际UI是运行事实，不是修改预期的授权；“找不到”必须区分负向预期成立、完整观察下的产品差异和观察不足。
-- 新工作流调查时间默认 hard，只拒绝新 start；旧工作流保持 advisory。读原命令、等待、核对未知写与 finish 不能被调查预算拦截。
-- 公共调查用 investigation_scope 固定 path_id、uncertainty、app_id/platform/environment/surface/build、role/tenant/locale、feature_flags_hash/inputs_hash。所有条件须有证据，未知不要填猜测值或通配符；条件不全使用独立调查。缺失条件不能靠换动作名、新请求或新用例重置预算。
-- 同范围无新证据复用诊断；changed screenshot、时间/光标/动画和新请求ID不是业务进展。只传播依赖已确认且条件一致的诊断，不自动跳过关联用例，不改完整expected_units。
-- agent_workflow_calibration 保存原工作流内CAS记录（calibration_id/request_id/expected_revision）。kind 区分 path_mapping、business_mismatch、source_conflict、environment、automation、approved_exception；expected 必须等于source_ref原文条款。candidate 不算路径验证或业务PASS。
-- verified 必须绑定同目标/输入/脚本的正式Scout回执、触发控件与角色等条件的实际readback；constraints 明确原验收边界。映射冻结后失效用 invalidated，建立新候选和新脚本复跑，原报告不可改。
-- approved_exception 保存批准reference和expires_at，只供新批准基线使用；不能修改当前锁定原文。环境、角色、租户、开关、输入、构建、流程或定位依赖变化必须重新核验。
-- 编写非业务检查可返回 accepted 候选；所有assertion/report/counts仍为未核验，candidate_matches单独展示。正式执行保留唯一实测定位，不换相似控件/备用路线。
-- Scout case.flow.progress(name, observation, max_no_progress=2) 仅编写阶段，消耗本次已注册的完整语义事实观察（page/role/controls/transition等），不能传截图字节/任意模型结论；相同事实连续无进展熔断。unknown-write优先，不能重复写或清隔离。部署未支持时报告能力缺口，不模拟API。
-- PASS、路径完成率、完整判定率分别统计；试点同时比较重复探针、诊断耗时、误阻塞、漏报、产品差异被错误适配率。不得仅按“跑完率”验收。
+- Keep business acceptance separate from operation mapping: whether roles, permissions, entry points, copy, and layout are acceptance items must come from the locked source. An alternate entry point is allowed only for non-acceptance paths; do not substitute an administrator, API, or another object for the original trigger.
+- The actual UI is a runtime fact, not authorization to change the expectation. "Not found" must distinguish a satisfied negative expectation, a product difference under complete observation, and insufficient observation.
+- Investigation time for a new workflow is `hard` by default and rejects only a new start; an existing workflow remains `advisory`. Reading original commands, waiting, checking unknown writes, and finishing must not be blocked by the investigation budget.
+- Pin shared investigations with `investigation_scope`: `path_id`, `uncertainty`, `app_id/platform/environment/surface/build`, `role/tenant/locale`, and `feature_flags_hash/inputs_hash`. Every condition needs evidence; leave unknown values unknown rather than guessing or using wildcards. Use a separate investigation when conditions are incomplete. Missing conditions cannot reset the budget through a renamed action, a new request, or a new case.
+- Reuse a diagnosis for the same scope when there is no new evidence. A changed screenshot, time/cursor/animation, and a new request ID are not business progress. Propagate only diagnoses whose dependencies are confirmed and whose conditions match; do not automatically skip related cases or change the complete `expected_units`.
+- `agent_workflow_calibration` stores CAS records inside the original workflow (`calibration_id/request_id/expected_revision`). `kind` distinguishes `path_mapping`, `business_mismatch`, `source_conflict`, `environment`, `automation`, and `approved_exception`; `expected` must equal the original clause in `source_ref`. A candidate is neither path validation nor a business PASS.
+- `verified` must bind a formal Scout receipt for the same target/input/script and the actual readback of the triggering control, role, and other conditions; `constraints` defines the original acceptance boundary. If a frozen mapping becomes invalid, use `invalidated`, create a new candidate and script, and rerun; the original report is immutable.
+- `approved_exception` stores the approval reference and `expires_at` and is only for a newly approved baseline; it cannot modify the current locked source. Any change to environment, role, tenant, toggle, input, build, process, or locator dependency requires revalidation.
+- Authoring a non-business check may return an accepted candidate; all assertions, reports, and counts remain unverified, with `candidate_matches` shown separately. Formal execution keeps the single observed locator; do not substitute a similar control or an alternate route.
+- Scout `case.flow.progress(name, observation, max_no_progress=2)` is for authoring only. It consumes a complete semantic fact observation registered for this run (page/role/controls/transition and so on); it cannot receive screenshot bytes or an arbitrary model conclusion. Consecutive observations with the same facts and no progress trip the circuit breaker. Unknown-write handling takes precedence: do not repeat the write or clear isolation. When deployment support is absent, report the capability gap and do not simulate the API.
+- Report PASS, path completion rate, and complete-judgment rate separately. In a pilot, also compare repeated probes, diagnostic time, false blocks, missed reports, and the rate at which product differences are incorrectly adapted. Do not accept the work solely by "run completion rate."
 
-## 已接入的闭环
+## Closed loops in place
 
-- Scout `case.flow` 必须声明 investigation_progress / automatic_fragment_progress / calibration_context；旧节点未声明时报告能力缺口，不假设已升级。debug worker 已自动检测片段事实重复，显式 progress 只是提前熔断；正常有界轮询、正式断言FAIL和未知写仍保持原语义。
-- 条件与业务值分离：`case.flow.calibration_context` 绑定同应用身份的原生 role/tenant/locale/feature_flags 观察，目标/实际构建/输入须匹配正式契约；随后仍用原 value 作原文断言，不改 expected。
-- `agent_workflow_calibration_candidates` 查本人同项目历史映射，空页仍按 next_offset 继续；截断读来源分页。`agent_workflow_calibration_reuse` 只创建带 reuse_origin 的当前候选，不能继承原 PASS、receipt_id 或跳过用例；当前目标仍必须正式验证。
-- dependencies 记录设计/产品/代码/定位的 reference 和实际 SHA256。已登记 document:<document_id> 新修订自动提示重验；workflow_script:<environment> 比较已声明封存commit（UTF-8 SHA256）；Scout dependency_hashes 比较本地脚本/定位文件。未重新读取的外部Figma/文档不声称已自动监听。其他变更用 agent_workflow_calibration_change 携实际读取证据登记；失效传播到本人同项目关联记录，回退不复活旧映射。
-- Workbench 提供完整分页、历史候选复用、变更登记和审计评审。批准仅普通交互登录会话，Agent/MCP token不能自批准；外部批准引用不会变成内部批准。approve_exception仍只供新基线，不改变当前原文或PASS。
-- 比较样本用稳定reference去重，误阻塞/漏报分别使用已评审阻塞/缺陷样本分母；无样本为null，不按候选/运行成功次数生成“质量改善率”。
+- Scout `case.flow` must declare `investigation_progress`, `automatic_fragment_progress`, and `calibration_context`. For an older node that does not declare them, report the capability gap and do not assume it has been upgraded. The debug worker already detects repeated fragment facts; explicit progress is only an earlier circuit breaker. Normal bounded polling, formal assertion FAIL, and unknown writes retain their original semantics.
+- Conditions are separate from business values: `case.flow.calibration_context` binds native `role/tenant/locale/feature_flags` observations of the same application identity, and the target, actual build, and inputs must match the formal contract. The original value is still asserted against the source afterward; `expected` is not changed.
+- `agent_workflow_calibration_candidates` queries the current user's historical mappings in the same project; continue with `next_offset` even on an empty page, and paginate truncated source reads. `agent_workflow_calibration_reuse` only creates a current candidate carrying `reuse_origin`; it cannot inherit the original PASS, `receipt_id`, or case skips. The current target must still be formally verified.
+- `dependencies` records design/product/code/locator references and their actual SHA256 values. A new revision of a registered `document:<document_id>` automatically prompts revalidation; `workflow_script:<environment>` compares the declared sealed commit (UTF-8 SHA256); Scout `dependency_hashes` compares local scripts and locator files. Do not claim automatic monitoring of an external Figma document or other document that was not reread. Register any other change with `agent_workflow_calibration_change` and actual read evidence; invalidation propagates to associated records for the same user and project, and rolling back does not revive an old mapping.
+- Workbench provides complete pagination, historical candidate reuse, change registration, and audit review. Approval requires an ordinary interactive login session; an Agent/MCP token cannot self-approve, and an external approval reference does not become internal approval. `approve_exception` remains only for a new baseline and changes neither the current source nor a PASS.
+- Comparison samples are deduplicated by a stable reference; false-block and missed-report rates use reviewed blocking/defect sample denominators. With no samples the value is `null`; do not derive a "quality improvement rate" from candidate or successful-run counts.

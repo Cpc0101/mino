@@ -10,7 +10,7 @@ Agent hooks/scripts 管启动策略、schema 复用、紧凑检查点和下一�
 
 ## unknown 不等于失败
 
-写请求未获得可确认响应时保留 unknown：超时、空/格式错误响应、传输错误、回执身份不匹配，都不能证明动作是否执行。不得换请求 ID 重发。这里同 ID 也优先只读恢复；Scout 的幂等能力不代表可以盲目重试或改参数重发。
+写请求未获得可确认响应时保留 unknown：超时、空/格式错误响应、传输错误、回执身份不匹配，都不能证明动作是否执行。客户端 hook 在 MCP 调用发出前先写入派单意图（仅身份与哈希，不含源码），因此传输失败且没有 PostToolUse 时仍会留下 unknown 记录。不得换请求 ID 重发。这里同 ID 也优先只读恢复；Scout 的幂等能力不代表可以盲目重试或改参数重发。
 
 状态只描述执行，不是业务判定：
 - unknown：无法确认准入或执行结果。
@@ -20,11 +20,11 @@ Agent hooks/scripts 管启动策略、schema 复用、紧凑检查点和下一�
 
 ## 恢复闭环
 
-1. 用真实、当前激活的客户端 session 读取 agent_context，保留原 workflow、调试 session、请求 ID 和代码版本哈希。
+1. 用真实、当前激活的客户端 session 读取 agent_context。压缩后 PreCompact/SessionStart(source=compact) 只重新装载同一绑定，不重置预算或未知写；保留原 workflow、调试 session、请求 ID 和代码版本哈希。
 2. 根据 recovery_actions 并核对当前工具 schema。调试请求用 debug_case_status 传原 session_id/client_request_id；必要时用 debug_case_wait 等原命令并续用返回版本。会话 idle/closed 或 command 缺失不能证明原命令结束。
 3. 只有匹配 session 和 command.request_id 的 queued/running/completed 才能消除调试 unknown。超时、离线、其他命令、command=null 都保持未确认。已确认终态不被过时 queued 状态回退。
 4. 读取原 session_events、断言、产物后再作业务判定；恢复回执不是测试通过。
-5. 正式执行缺少 task_id 时暴露 original_task_receipt_missing，按真实合同恢复原准入；不得猜查询参数或重发 case_run。当前适配器不会自动解决这个缺口。
+5. 正式执行缺少 task_id 时暴露 original_task_receipt_missing。已核实的 MCP 表面没有仅按 client_request_id 查询正式原请求的受支持接口；不得手调 Nexus HTTP、猜查询参数或重发 case_run。恢复需要原 task_id 或操作者提供的准入回执，当前适配器不会自动解决这个缺口。
 
 ## 限制范围
 

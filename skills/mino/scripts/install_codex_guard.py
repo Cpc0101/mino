@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """安装可撤销的 Codex Mino hooks：Scout guard + 长任务续接。
 
-管理四个用户级 hook：
+管理七个用户级 hook：
 
 - ``PreToolUse``：测试会话中阻断绕过 Scout 的 UI 工具和本地 Nexus 环境考古；
 - ``PostToolUse``：从每个 Mino MCP 响应记录 workflow 续接信封；
 - ``UserPromptSubmit``：在新消息前解除旧测试保护并提示重新分类；
-- ``Stop``：原 workflow 未完成时继续该轮，而不是只回答一句就结束。
+- ``Stop``：原 workflow 未完成时继续该轮，而不是只回答一句就结束；
+- ``PreCompact``：压缩前快照 workflow、检查点、缓存引用、预算与未知写；
+- ``PostCompact``：记录压缩完成，不清除未知写、不改变业务状态；
+- ``SessionStart``（仅 ``compact``）：在下一次模型请求前注入本地恢复快照。
 
 这些是软性的客户端续接，不是 Codex 管理策略级 sandbox，也不表示 Nexus 能
 自行启动 Agent。新装或修改后必须新开 Codex 会话并在 ``/hooks`` 中信任。
@@ -55,6 +58,24 @@ HOOK_SPECS: dict[str, dict[str, Any]] = {
         "script": "mino_stop_continue.py",
         "matcher": "*",
         "status": "Checking unfinished Mino test workflow",
+        "timeout": 3,
+    },
+    "PreCompact": {
+        "script": "mino_pre_compact.py",
+        "matcher": "*",
+        "status": "Snapshotting Mino recovery state before compaction",
+        "timeout": 3,
+    },
+    "PostCompact": {
+        "script": "mino_post_compact.py",
+        "matcher": "*",
+        "status": "Confirming Mino compaction capsule",
+        "timeout": 3,
+    },
+    "SessionStart": {
+        "script": "mino_session_start.py",
+        "matcher": "^compact$",
+        "status": "Re-arming Mino recovery after compaction",
         "timeout": 3,
     },
 }
@@ -181,7 +202,7 @@ def _scripts_current(hooks_path: Path) -> tuple[bool, list[str]]:
 
 
 def inspect_guard(hooks_path: str | Path | None = None) -> dict[str, Any]:
-    """只读检查四个 Mino hook 的事件组和脚本状态。"""
+    """只读检查全部 Mino hook 的事件组和脚本状态。"""
     target = default_hooks_path() if hooks_path is None else Path(hooks_path).expanduser()
     scripts = default_script_paths(target)
     result: dict[str, Any] = {
@@ -220,7 +241,7 @@ def inspect_guard(hooks_path: str | Path | None = None) -> dict[str, Any]:
     elif not scripts_ok:
         result.update(state="outdated", reason="Mino hook 脚本缺失或与当前版本不一致: " + ", ".join(script_gaps))
     else:
-        result.update(state="current", reason="已安装 4 个事件；新开会话并在 /hooks 中信任后才会生效")
+        result.update(state="current", reason=f"已安装 {len(HOOK_SPECS)} 个事件；新开会话并在 /hooks 中信任后才会生效")
     return result
 
 

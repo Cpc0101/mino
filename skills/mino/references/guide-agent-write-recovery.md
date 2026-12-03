@@ -10,7 +10,7 @@ Change Nexus when the public contract lacks an original-request lookup, stable a
 
 ## Unknown is not failure
 
-An execution write with no confirmable response remains unknown: timeout, empty/malformed output, transport error or mismatched receipt cannot establish whether the action ran. Do not change the request ID and submit again. Even the same ID is recovered read-only here; Scout idempotency is not permission to blindly retry changed parameters.
+An execution write with no confirmable response remains unknown: timeout, empty/malformed output, transport error or mismatched receipt cannot establish whether the action ran. The client hook records dispatch intent (identities and hashes, never source code) before the MCP call leaves the client, so a transport failure with no `PostToolUse` still leaves a durable unknown row. Do not change the request ID and submit again. Even the same ID is recovered read-only here; Scout idempotency is not permission to blindly retry changed parameters.
 
 States describe execution, not business verdicts:
 - unknown: admission/execution cannot be confirmed.
@@ -20,11 +20,11 @@ States describe execution, not business verdicts:
 
 ## Recovery loop
 
-1. Reload agent_context using the real active client session. Keep original workflow, debug session, request and source hashes.
+1. Reload agent_context using the real active client session. After compaction, `PreCompact`/`SessionStart(source=compact)` re-arm the same binding; they do not reset its budget or unknown writes. Keep original workflow, debug session, request and source hashes.
 2. Use recovery_actions, checking the current tool schema. For debug writes, debug_case_status receives the original session_id and client_request_id. Wait on that same command using debug_case_wait and its returned version when appropriate. Do not infer command completion from an idle/closed session or a missing command.
 3. Only a matching session and command.request_id with queued/running/completed resolves a debug unknown. A timeout, offline record, foreign command or command=null leaves it unresolved. Terminal reads do not regress on stale queued results.
 4. Read original session_events/assertions/artifacts before a business verdict. Receipt recovery is not a test pass.
-5. Without a formal task_id, expose original_task_receipt_missing. Recover the original admission via the supported contract; do not invent a query or replay case_run. This adapter does not automatically resolve that gap.
+5. Without a formal task_id, expose original_task_receipt_missing. The verified MCP surface has no supported original-formal-request lookup keyed only by `client_request_id`; do not hand-call Nexus HTTP, invent a query, or replay case_run. Recovery needs the original task_id or an operator-provided admission receipt, and this adapter does not automatically resolve that gap.
 
 ## Scoped fence
 

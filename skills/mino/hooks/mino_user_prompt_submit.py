@@ -24,6 +24,10 @@ def main() -> int:
 
 
 def handle(payload: dict, session_id: str) -> int:
+    try:
+        state.begin_turn(session_id, payload)
+    except (OSError, ValueError):
+        pass
     ledger = state.read_ledger(session_id)
     identity = (
         "[Mino turn identity] Real client session_id=" + json.dumps(session_id, ensure_ascii=False)

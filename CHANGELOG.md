@@ -1,3 +1,10 @@
+## 0.1.53 · 2026-12-03
+
+- 补齐 0.1.52 发布中缺失的轮次计时与压缩恢复 hook：UserPromptSubmit 记录匿名首动作/耗时，PreCompact/PostCompact/SessionStart(compact) 保存并重装 workflow、检查点、缓存引用、预算与未知派单，不重置预算或业务状态。
+- 修复 Codex MCP transport 超时不发 PostToolUse 时的未知写 fence：派单前预写原始请求身份与哈希（不存源码），换请求重发被拒；匹配回执只读推进 waiting/terminal，终态仍不是业务 PASS。
+- 新增真实 Codex 压缩/恢复与 pre-dispatch 回归；本地检查点、terminal 回执和 UI 结构校验均不冒充正式业务 PASS。
+- 真实 Scout 业务执行仍未覆盖；P0-2/P0-3 业务行为保持未验证。
+
 ## 0.1.52 · 2026-12-03
 
 - 新增本机 OS 用户级 `startup_think` 偏好，默认关闭；启动、同轮提升和下一轮续跑分别保留/刷新快照，不改变模型推理参数或门禁。

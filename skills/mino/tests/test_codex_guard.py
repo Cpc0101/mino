@@ -86,6 +86,12 @@ class CodexGuardTests(unittest.TestCase):
         self.assertEqual(self.stop(session="real-client-session").stdout, "")
         self.assertFalse((self.hooks.parent / "hooks" / "mino-test-sessions").exists())
         self.assertFalse(list((self.hooks.parent / "hooks" / "mino-test-runs").glob("*.json")))
+        key = hashlib.sha256(b"real-client-session").hexdigest()
+        timing_path = self.hooks.parent / "hooks" / "mino-turn-timing" / f"{key}.json"
+        self.assertTrue(timing_path.is_file())
+        timing = json.loads(timing_path.read_text(encoding="utf-8"))
+        self.assertEqual(timing["session_id"], "real-client-session")
+        self.assertNotIn("Run the manual cases", timing_path.read_text(encoding="utf-8"))
 
     def test_explicit_binding_requires_fresh_checkpoint_before_stop(self) -> None:
         guard._apply(self.hooks)
@@ -303,16 +309,21 @@ class CodexGuardTests(unittest.TestCase):
         self.assertEqual(payload["hooks"]["PreToolUse"], [])
         self.assertFalse(guard.default_script_path(self.hooks).exists())
 
-    def test_apply_installs_four_events_and_five_scripts(self) -> None:
+    EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop",
+              "PreCompact", "PostCompact", "SessionStart")
+
+    def test_apply_installs_seven_events_and_eight_scripts(self) -> None:
         guard._apply(self.hooks)
         payload = json.loads(self.hooks.read_text(encoding="utf-8"))
 
-        self.assertEqual(set(payload["hooks"]), {"PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"})
+        self.assertEqual(set(payload["hooks"]), set(self.EVENTS))
         names = {path.name for path in guard.default_script_paths(self.hooks).values()}
         self.assertEqual(names, {
             "mino_pre_tool_use.py", "mino_post_tool_use.py", "mino_user_prompt_submit.py",
-            "mino_stop_continue.py", "mino_continuation.py",
+            "mino_stop_continue.py", "mino_pre_compact.py", "mino_post_compact.py",
+            "mino_session_start.py", "mino_continuation.py",
         })
+        self.assertEqual(payload["hooks"]["SessionStart"][0]["matcher"], "^compact$")
         for name in names:
             self.assertTrue(self.hook(name).exists(), name)
 
@@ -321,7 +332,7 @@ class CodexGuardTests(unittest.TestCase):
         original = {
             "hooks": {
                 event: [{"matcher": "^Bash$", "hooks": [{"type": "command", "command": f"echo {event}"}]}]
-                for event in ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop")
+                for event in self.EVENTS
             }
         }
         self.hooks.write_text(json.dumps(original), encoding="utf-8")
@@ -329,7 +340,7 @@ class CodexGuardTests(unittest.TestCase):
         guard._remove(self.hooks)
         payload = json.loads(self.hooks.read_text(encoding="utf-8"))
 
-        for event in ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"):
+        for event in self.EVENTS:
             self.assertEqual(payload["hooks"][event], original["hooks"][event], event)
 
     def test_post_tool_use_records_nested_continuation(self) -> None:

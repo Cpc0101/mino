@@ -47,6 +47,8 @@ execute-only 复用锁定 workflow/来源/完整 ID/版本，不重读或 init/�
 
 hooks 透传 tool_invoke 后应用原保护；续接有独立调用次数/文本量/耗时预算，文本字符不等于付费 token。耗尽保留进度并交付非最终检查点，不标通过/完成。显式人工恢复才重置预算。只读响应不能激活测试；已停用、过期、待分类的 session 或旧 required=true 不触发 Stop。外部 Agent 不会被服务自动唤醒。
 
+Prompt hook 只透传真实 session_id 并记录匿名轮次耗时（mino-turn-timing，不含 prompt 正文），不创建 marker/workflow 账本。PreCompact 保存原 workflow、检查点、缓存引用、预算和未知写回执，PostCompact 标记快照完成，SessionStart(source=compact) 注入有界恢复提示；三者都不是新任务、UserPromptSubmit 或预算重置，也不能把本地检查点或终态变成业务 PASS。
+
 仅按需读[会话 guard](references/guide-persistent-routing-and-optional-turn-scoped-guard-zh.md)、[发布](references/delivery-and-git-zh.md)、[资产](references/test-assets-zh.md)、[调查预算](references/workflow-ledger-zh.md)，不预加载全部引用。
 
 同一会话预检使用 `check_updates.py --json --session-id <真实客户端session_id>`，成功结果独立于每轮激活和上下文压缩保留。无 session_id 是独立的不缓存诊断，不是 QA 启动。`--refresh` 仅用于明确维护；本地 skill 版本或 Scout 可执行文件变化会自动失效预检缓存。缓存 checked_at 保留原观察时间，不表示重新联网核验。两个 QA profile 都复用成功的 guide/schema 回执；失败和不完整检查允许重试。
@@ -61,6 +63,6 @@ hooks 透传 tool_invoke 后应用原保护；续接有独立调用次数/文本
 
 快启动仍保留必要检查和完整锁源，仅先处理首个待执行用例的前置条件，不先准备全部用例。同任务续跑不重复原文/Figma/预检/工具发现。可选版本维护不成为执行依赖；readiness-only 将维护和 MCP 标为未检查，不声称最新。路由要求的首次全量预检仍保留。
 
-自动恢复在 agent_context.checkpoint.agent_dispatches 保留最多 32 条原始请求回执（请求 ID、代码/工作区哈希、已提供的固定版本）。传输结果不明仍记为 unknown，不得换请求 ID 重发；按真实工具 schema 读取原始回执恢复。只有匹配 task_id 且明确提供 execution_pending 的任务视图才能更新等待/终态。终态不等于证据或 PASS。agent_dispatch_capacity_exhausted 表示停止新写入、核对原请求；未解决请求不会被淘汰。
+自动恢复在 agent_context.checkpoint.agent_dispatches 保留最多 32 条原始请求回执（请求 ID、代码/工作区哈希、已提供的固定版本）。传输结果不明仍记为 unknown，不得换请求 ID 重发；按真实工具 schema 读取原始回执恢复。只有匹配 task_id 且明确提供 execution_pending 的任务视图才能更新等待/终态。终态不等于证据或 PASS。正式 case_run 结果 unknown 且没有原 task_id 时暴露 original_task_receipt_missing；已核实的 MCP 表面没有仅按该 client_request_id 查询原准入的受支持接口，应报告缺口并取得原准入回执，不得手调 Nexus HTTP 或编造查询。agent_dispatch_capacity_exhausted 表示停止新写入、核对原请求；未解决请求不会被淘汰。
 
 未确认写入的状态、限制范围和原请求恢复见[执行恢复](references/guide-agent-write-recovery-zh.md)。

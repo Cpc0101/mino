@@ -9,6 +9,7 @@ that turn before reclassification. They never claim Nexus runs an agent itself.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -30,6 +31,12 @@ MAX_AUTONOMOUS_SECONDS = 1800
 MAX_CHECKPOINT_CORRECTIONS = 2
 STARTUP_NOTICE_SECONDS = 120
 NO_PROGRESS_SECONDS = 300
+TURN_DIR_NAME = "mino-turn-timing"
+MAX_TURN_TOOL_KINDS = 48
+SETUP_TOOL_NAMES = {"mcp__mino__tool_search", "mcp__mino__agent_guide"}
+SETUP_SCRIPT_MARKERS = ("check_updates.py", "agent_preferences.py", "install_codex_guard.py")
+LOCAL_SHELL_NAMES = {"exec", "exec_command", "shell", "shell_command", "bash",
+                     "functions.exec", "functions_exec", "functions.exec_command", "functions_exec_command"}
 
 _LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -75,7 +82,14 @@ def session_transaction(session_id: str, base: Path | None = None):
 def session_locked(function):
     @wraps(function)
     def wrapped(session_id, *args, **kwargs):
-        with session_transaction(session_id):
+        base = kwargs.get("base")
+        if base is None:
+            try:
+                bound = inspect.signature(function).bind_partial(session_id, *args, **kwargs)
+                base = bound.arguments.get("base")
+            except TypeError:
+                base = None
+        with session_transaction(session_id, base):
             return function(session_id, *args, **kwargs)
     return wrapped
 
@@ -111,6 +125,127 @@ def _text_chars(value: Any) -> int:
     if isinstance(value, list):
         return sum(_text_chars(item) for item in value)
     return 0
+
+
+def ledger_file(session_id: str, base: Path | None = None) -> Path | None:
+    key = session_key(session_id)
+    return (base or hooks_dir()) / "mino-test-runs" / (key + ".json") if key else None
+
+
+def turn_state_file(session_id: str, base: Path | None = None) -> Path | None:
+    key = session_key(session_id)
+    return (base or hooks_dir()) / TURN_DIR_NAME / (key + ".json") if key else None
+
+
+def read_turn_state(session_id: str, base: Path | None = None) -> dict:
+    return read_json(turn_state_file(session_id, base))
+
+
+@session_locked
+def begin_turn(session_id: str, payload: dict, base: Path | None = None) -> dict:
+    """Open a fresh per-turn timing record. Prompt text is never persisted."""
+    path = turn_state_file(session_id, base)
+    if path is None:
+        return {}
+    previous = read_json(path)
+    turn_id = payload.get("turn_id")
+    if not isinstance(turn_id, str) or len(turn_id) > 512:
+        turn_id = ""
+    now = time.time()
+    if turn_id and previous.get("turn_id") == turn_id and type(previous.get("started_at")) in (int, float):
+        previous["updated_at"] = now
+        atomic_write(path, previous)
+        return previous
+    turn = {
+        "schema": 1, "session_id": session_id, "turn_id": turn_id,
+        "index": int(previous.get("index") or 0) + 1, "started_at": now,
+        "first_tool_at": None, "first_tool_name": "",
+        "first_action_at": None, "first_action_tool": "",
+        "tool_calls": 0, "tool_search_calls": 0, "tool_counts": {},
+        "tool_counts_overflow": 0, "updated_at": now,
+    }
+    atomic_write(path, turn)
+    return turn
+
+
+def setup_action(tool_name: str, tool_input: Any) -> bool:
+    normalized_name = str(tool_name).lower()
+    if normalized_name in SETUP_TOOL_NAMES:
+        return True
+    if normalized_name in LOCAL_SHELL_NAMES and isinstance(tool_input, dict):
+        command = tool_input.get("cmd", tool_input.get("command", ""))
+        if isinstance(command, str):
+            return any(marker in command for marker in SETUP_SCRIPT_MARKERS)
+    return False
+
+
+@session_locked
+def record_turn_tool(session_id: str, payload: dict, base: Path | None = None) -> dict:
+    """Record first-tool/first-action latency; count tools only while QA is active."""
+    path = turn_state_file(session_id, base)
+    if path is None:
+        return {}
+    payload = effective_tool(payload)
+    name = str(payload.get("tool_name") or "")[:200]
+    if not name:
+        return {}
+    turn = read_json(path)
+    now = time.time()
+    if not turn:
+        turn = {"schema": 1, "session_id": session_id, "turn_id": "", "index": 1,
+                "started_at": None, "first_tool_at": None, "first_tool_name": "",
+                "first_action_at": None, "first_action_tool": "",
+                "tool_calls": 0, "tool_search_calls": 0, "tool_counts": {},
+                "tool_counts_overflow": 0}
+    changed = False
+    if turn.get("first_tool_at") is None:
+        turn["first_tool_at"], turn["first_tool_name"] = now, name
+        changed = True
+    if not setup_action(name, payload.get("tool_input")) and turn.get("first_action_at") is None:
+        turn["first_action_at"], turn["first_action_tool"] = now, name
+        changed = True
+    if marker_active(session_id):
+        turn["tool_calls"] = int(turn.get("tool_calls") or 0) + 1
+        if name == "mcp__mino__tool_search":
+            turn["tool_search_calls"] = int(turn.get("tool_search_calls") or 0) + 1
+        counts = turn.get("tool_counts") if isinstance(turn.get("tool_counts"), dict) else {}
+        if name in counts or len(counts) < MAX_TURN_TOOL_KINDS:
+            counts[name] = int(counts.get(name) or 0) + 1
+        else:
+            turn["tool_counts_overflow"] = int(turn.get("tool_counts_overflow") or 0) + 1
+        turn["tool_counts"] = counts
+        changed = True
+    if changed:
+        turn["updated_at"] = now
+        atomic_write(path, turn)
+    return turn
+
+
+def turn_metrics(turn: dict, ledger: dict) -> dict:
+    started = turn.get("started_at")
+
+    def latency(value: Any) -> int | None:
+        if type(started) not in (int, float) or type(value) not in (int, float):
+            return None
+        return max(0, round((value - started) * 1000))
+
+    counts = turn.get("tool_counts")
+    return {
+        "turn_id": turn.get("turn_id", ""),
+        "index": int(turn.get("index") or 0),
+        "started_at": started,
+        "first_tool_at": turn.get("first_tool_at"),
+        "first_tool_name": turn.get("first_tool_name", ""),
+        "first_action_at": turn.get("first_action_at"),
+        "first_action_tool": turn.get("first_action_tool", ""),
+        "first_tool_latency_ms": latency(turn.get("first_tool_at")),
+        "first_action_latency_ms": latency(turn.get("first_action_at")),
+        "first_dispatch_latency_ms": latency(ledger.get("first_dispatch_at")),
+        "tool_calls": int(turn.get("tool_calls") or 0),
+        "tool_search_calls": int(turn.get("tool_search_calls") or 0),
+        "tool_counts": counts if isinstance(counts, dict) else {},
+        "tool_counts_overflow": int(turn.get("tool_counts_overflow") or 0),
+    }
 
 
 @session_locked
@@ -156,16 +291,106 @@ def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
             "execution_client_request_id", "waiting_task_id", "waiting_version",
             "unknown_writes", "unresolved_writes", "agent_work", "last_agent_observation",
             "agent_dispatches", "agent_dispatch_capacity_exhausted",
+            "startup_pending", "startup_phase", "startup_task_id", "startup_blocker",
+            "startup_previous_recovery",
         ) if key in ledger},
         "completed_discovery": valid[:256],
         "cache_reference": str(session_checks_path(session_id, base)),
+        "turn": turn_metrics(read_turn_state(session_id, base), ledger),
         "metrics": {key: ledger[key] for key in (
             "budget_started_at", "tool_calls", "tool_text_chars", "first_dispatch_at",
             "last_agent_progress_at", "agent_progress_count",
-        ) if key in ledger},
+        ) if key in ledger} | (
+            {"budget_elapsed_seconds": round(max(0.0, time.time() - ledger["budget_started_at"]), 3)}
+            if type(ledger.get("budget_started_at")) in (int, float) else {}
+        ),
+        "compaction": {key: ledger["compact_capsule"][key] for key in (
+            "trigger", "captured_at", "completed_at", "turn_id", "post_compact_turn_id",
+        ) if key in ledger.get("compact_capsule", {})} if isinstance(ledger.get("compact_capsule"), dict) else {},
         "recovery_actions": agent_recovery_actions(ledger),
         "business_verdict": "not_evaluated",
     }
+
+
+@session_locked
+def capture_compact_capsule(session_id: str, payload: dict, base: Path | None = None,
+                            completed: bool = False) -> dict:
+    """Persist the exact compact-time snapshot before Codex drops context."""
+    path = ledger_file(session_id, base)
+    if path is None or not path.exists():
+        return {}
+    ledger = read_json(path)
+    capsule = ledger.get("compact_capsule") if isinstance(ledger.get("compact_capsule"), dict) else {}
+    context = compact_agent_context(session_id, base)
+    if not context.get("active"):
+        return {}
+    now = time.time()
+    value = str(payload.get("trigger") or "")[:16]
+    turn_id = str(payload.get("turn_id") or "")[:512]
+    if completed and capsule.get("captured_at"):
+        capsule["completed_at"] = now
+        capsule["post_compact_turn_id"] = turn_id
+    else:
+        capsule = {"schema": 1, "captured_at": now, "trigger": value,
+                   "turn_id": turn_id, "agent_context": context}
+        if completed:
+            capsule["completed_at"] = now
+            capsule["post_compact_turn_id"] = turn_id
+    ledger["compact_capsule"] = capsule
+    atomic_write(path, ledger)
+    return capsule
+
+
+def compaction_recovery_context(session_id: str, base: Path | None = None) -> str:
+    """Bounded post-compaction model instruction; never a business verdict."""
+    context = compact_agent_context(session_id, base)
+    if not context.get("active"):
+        return ""
+    checkpoint = context.get("checkpoint", {})
+    turn = context.get("turn", {})
+    budget = context.get("metrics", {})
+    actions = context.get("recovery_actions", [])
+    unknown_ids = {str(item) for key in ("unknown_writes", "unresolved_writes")
+                   for item in (checkpoint.get(key) or []) if isinstance(item, (str, int))}
+    dispatches = [row for row in checkpoint.get("agent_dispatches", []) if isinstance(row, dict)]
+    for row in dispatches:
+        if row.get("state") != "unknown":
+            continue
+        request = row.get("request") if isinstance(row.get("request"), dict) else {}
+        identity = request.get("client_request_id") or request.get("task_id")
+        if identity is not None:
+            unknown_ids.add(str(identity))
+    unknown = sorted(unknown_ids)[:3]
+    pending = [row for row in dispatches if row.get("state") in {"unknown", "accepted", "waiting"}]
+    parts = [
+        "[Mino compaction recovery] Same turn and workflow, not a new task or budget reset.",
+        "workflow_id=" + (context.get("workflow_id") or "-")
+        + " agent_task_id=" + (context.get("agent_task_id") or "-")
+        + " profile=" + (context.get("profile") or "-") + ".",
+    ]
+    if checkpoint.get("startup_pending"):
+        parts.append("startup_phase=" + str(checkpoint.get("startup_phase") or "preflight")
+                     + " startup_pending=true; no workflow binding is claimed.")
+    if checkpoint.get("next_action") or checkpoint.get("current_phase"):
+        parts.append("phase=" + str(checkpoint.get("current_phase") or "-")
+                     + " next_action=" + str(checkpoint.get("next_action") or "-") + ".")
+    if unknown:
+        parts.append("Unresolved writes stay unknown: " + ", ".join(unknown)
+                     + "; keep their original client_request_ids, do not replay or reset that scope.")
+    if pending:
+        parts.append(str(len(pending)) + " original dispatch receipt(s) remain; read them via recovery_actions.")
+    if actions:
+        parts.append("recovery_actions=" + json.dumps(actions[:2], ensure_ascii=False)[:600])
+    parts.append("Budget: tool_calls=" + str(budget.get("tool_calls", 0))
+                 + " text_chars=" + str(budget.get("tool_text_chars", 0))
+                 + " elapsed_seconds=" + str(budget.get("budget_elapsed_seconds", 0)) + ".")
+    if turn.get("first_action_latency_ms") is not None:
+        parts.append("First action latency_ms=" + str(turn["first_action_latency_ms"]) + ".")
+    parts.append("Run scripts/agent_context.py --session-id " + json.dumps(session_id)
+                 + " get before continuing; reuse cache_reference and completed_discovery instead of "
+                   "another tool_search. A local checkpoint or terminal execution state is not a business PASS; "
+                   "re-read the original Scout evidence.")
+    return " ".join(parts)
 
 
 def agent_recovery_actions(ledger: dict) -> list[dict]:
@@ -180,14 +405,17 @@ def agent_recovery_actions(ledger: dict) -> list[dict]:
         request = original.get("client_request_id")
         if row.get("tool") == "mcp__mino__debug_case_execute" and session and request:
             actions.append({"tool": "debug_case_status", "arguments": {
-                "session_id": session, "client_request_id": request}, "state": row["state"]})
+                "session_id": session, "client_request_id": request}, "state": row["state"],
+                "read_only": True, "replay_allowed": False})
         elif receipt.get("task_id") or original.get("task_id"):
             actions.append({"tool": "task_snapshot", "arguments": {
                 "task_id": receipt.get("task_id") or original["task_id"], "view": "summary"},
-                "state": row["state"]})
+                "state": row["state"], "read_only": True, "replay_allowed": False})
         else:
             actions.append({"state": row["state"], "client_request_id": request,
-                            "gap": "original_task_receipt_missing", "replay_allowed": False})
+                            "gap": "original_task_receipt_missing",
+                            "required_before_recovery": "original task_id or an operator-provided admission receipt",
+                            "read_only": True, "replay_allowed": False})
     return actions
 
 
@@ -241,6 +469,55 @@ def execution_receipt(value: Any, depth: int = 0) -> dict | None:
     return None
 
 
+DISPATCH_TOOLS = {"mcp__mino__debug_case_execute", "mcp__mino__case_run"}
+
+
+def dispatch_identities(args: dict) -> dict:
+    keys = ("session_id", "task_id", "client_request_id", "script_path", "from_seq",
+            "after_version", "script_revision", "workspace_hash", "code_hash", "commit_sha")
+    identities = {key: args[key] for key in keys
+                  if type(args.get(key)) in (str, int) and len(str(args[key])) <= 512}
+    if isinstance(args.get("code"), str):
+        identities["code_hash"] = hashlib.sha256(args["code"].encode()).hexdigest()
+    return identities
+
+
+@session_locked
+def record_dispatch_intent(session_id: str, payload: dict) -> None:
+    """Persist a conservative unknown row before an execution write leaves the client.
+
+    Codex does not emit PostToolUse for every MCP transport failure, so the
+    pre-dispatch identity is the only durable fence available to the client.
+    """
+    if not marker_active(session_id):
+        return
+    payload = effective_tool(payload)
+    name = str(payload.get("tool_name") or "")
+    args = payload.get("tool_input")
+    if name not in DISPATCH_TOOLS or not isinstance(args, dict):
+        return
+    identities = dispatch_identities(args)
+    request = identities.get("client_request_id")
+    if not request:
+        return
+    ledger = read_ledger(session_id)
+    dispatches = ledger.setdefault("agent_dispatches", [])
+    previous = next((row for row in dispatches if row["tool"] == name
+                     and row["request"].get("client_request_id") == request
+                     and row["request"].get("session_id") == identities.get("session_id")), None)
+    if previous is not None:
+        return
+    if len(dispatches) >= 32:
+        terminal = next((row for row in dispatches if row["state"] in {"terminal", "rejected"}), None)
+        if terminal is None:
+            ledger["agent_dispatch_capacity_exhausted"] = True
+            write_ledger(session_id, ledger)
+            return
+        dispatches.remove(terminal)
+    dispatches.append({"tool": name, "request": identities, "at": time.time(), "state": "unknown"})
+    write_ledger(session_id, ledger)
+
+
 @session_locked
 def record_agent_observation(session_id: str, payload: dict) -> None:
     if not marker_active(session_id):
@@ -256,12 +533,7 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
     if args.get("workflow_id") and args["workflow_id"] != ledger.get("workflow_id"):
         return
     # Persist hashes and routing identities, never source code or raw results.
-    keys = ("session_id", "task_id", "client_request_id", "script_path", "from_seq",
-            "after_version", "script_revision", "workspace_hash", "code_hash", "commit_sha")
-    identities = {key: args[key] for key in keys
-                  if type(args.get(key)) in (str, int) and len(str(args[key])) <= 512}
-    if isinstance(args.get("code"), str):
-        identities["code_hash"] = hashlib.sha256(args["code"].encode()).hexdigest()
+    identities = dispatch_identities(args)
     receipt = execution_receipt(payload.get("tool_response"))
     if identities:
         ledger["last_agent_observation"] = {"tool": name, "identities": identities,
