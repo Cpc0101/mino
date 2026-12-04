@@ -1,0 +1,292 @@
+"""Execute scoped, previously authorized Mino maintenance and verify its result."""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+import check_updates
+import install_skills
+import update_policy as policy
+
+TERMINAL = {'succeeded', 'failed', 'rolled_back', 'cancelled', 'expired'}
+
+
+@contextmanager
+def maintenance_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            if not os.fstat(fd).st_size:
+                os.write(fd, b'0')
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def command_json(command: list[str], timeout: float = 180) -> dict:
+    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+    try:
+        data = json.loads(result.stdout)
+    except (ValueError, RecursionError):
+        try:
+            data = json.loads(result.stderr)
+        except (ValueError, RecursionError):
+            raise RuntimeError('Maintenance command did not return JSON')
+    if result.returncode or not isinstance(data, dict) or data.get('ok') is False:
+        raise RuntimeError(str(data.get('error') or data.get('reason') or 'Maintenance command failed')
+                           if isinstance(data, dict) else 'Maintenance command failed')
+    return data
+
+
+def scout_handoff(action: dict, status: dict) -> dict:
+    node_id = status.get('scout_id')
+    if not node_id:
+        raise ValueError('Running Scout did not report its node identity')
+    arguments = {'node_id': node_id, 'operation_id': action['operation_id'],
+                 'build_id': action['build_id'], 'release_tag': action['release_tag'],
+                 'wait_seconds': 1800, 'reason': 'User-authorized automatic maintenance; wait for idle, never interrupt work'}
+    return {**arguments, 'state': 'pending_submission',
+            'next_tool': {'name': 'scout_update', 'arguments': arguments},
+            'next_action': 'Discover the current MCP schema, submit this exact operation once, '
+                           'then record its original receipt. Never stop a running Scout.'}
+
+
+def record_scout(receipt_path: Path, observed: dict) -> dict:
+    if not isinstance(observed, dict):
+        raise ValueError('MCP receipt must be an object')
+    if 'operation' in observed:
+        observed = observed['operation']
+        if not isinstance(observed, dict):
+            raise ValueError('MCP has no confirmed receipt for the original operation')
+    receipt = policy.read_document(receipt_path)
+    original = receipt.get('scout_operation') or {}
+    if not isinstance(original, dict) or not all(isinstance(original.get(k), str) and original[k]
+            for k in ('node_id', 'operation_id', 'build_id', 'release_tag')):
+        raise ValueError('No valid original Scout maintenance operation is bound')
+    if (observed.get('node_id') != original.get('node_id')
+            or observed.get('operation_id') != original.get('operation_id')):
+        raise ValueError('Scout receipt belongs to a different maintenance operation')
+    params = observed.get('params') or {}
+    if not isinstance(params, dict):
+        raise ValueError('Scout receipt parameters must be an object')
+    if any(params.get(k) != original.get(k) for k in ('build_id', 'release_tag')):
+        raise ValueError('Scout receipt changed the fixed release identity')
+    state = observed.get('state')
+    if state not in TERMINAL | {'waiting_idle', 'installing', 'restarting', 'verifying', 'needs_operator'}:
+        raise ValueError('Unrecognized Scout maintenance state')
+    if state == 'succeeded':
+        result = observed.get('result') or {}
+        if not isinstance(result, dict):
+            raise ValueError('Scout running verification must be an object')
+        if (observed.get('running_version_verified') is not True
+                or result.get('running_build_id') != original['build_id']
+                or result.get('running_version_verified') is not True):
+            raise ValueError('Installed files or acceptance do not prove a running Scout update')
+    receipt['scout_operation'] = {**original, 'state': state,
+                                  'running_version_verified': observed.get('running_version_verified') is True}
+    receipt['updated_at'] = int(time.time())
+    if state in TERMINAL:
+        receipt.pop('next_tool', None)
+        receipt['state'] = 'needs_verification' if state == 'succeeded' else 'failed'
+    else:
+        receipt['state'] = 'pending'
+        receipt['next_tool'] = {'name': 'scout_update_status', 'arguments': {
+            'node_id': original['node_id'], 'operation_id': original['operation_id']}}
+    policy.atomic_write(receipt_path, receipt)
+    return receipt['scout_operation']
+
+
+def poll_local(action: dict, wait_seconds: float) -> dict:
+    command = [action['command'][0], 'update-status', action['operation_id']]
+    end = time.monotonic() + wait_seconds
+    while True:
+        result = command_json(command, 15)
+        if result.get('operation_id') != action['operation_id']:
+            raise ValueError('Scout returned a different operation')
+        if result.get('state') in TERMINAL | {'needs_operator', 'not_found'}:
+            if result.get('state') == 'succeeded' and (
+                    result.get('running_build_id') != action['build_id']
+                    or result.get('running_version_verified') is not True):
+                raise ValueError('Scout running build verification is missing or mismatched')
+            return result
+        if time.monotonic() >= end:
+            return {**result, 'next_command': command}
+        time.sleep(min(2, max(0, end - time.monotonic())))
+
+
+def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120) -> dict:
+    initial = policy.authorize(checks, approved)
+    receipt = {'schema': 1, 'started_at': int(time.time()), 'actions': []}
+    try:
+        old = policy.read_document(receipt_path)
+        if old.get('scout_operation'):
+            if not isinstance(old['scout_operation'], dict):
+                raise ValueError('Saved Scout maintenance state is invalid; preserve it for inspection')
+            receipt['scout_operation'] = old['scout_operation']
+    except FileNotFoundError:
+        pass
+    policy.atomic_write(receipt_path, receipt)
+    changed = False
+    new_session = False
+    actions = initial['automatic_actions']
+    skills = [a for a in actions if a['kind'] == 'update_skill']
+    if skills:
+        try:
+            versions = {a['latest'] for a in skills}
+            if len(versions) != 1:
+                raise ValueError('Skill roots disagree on the target release')
+            with tempfile.TemporaryDirectory(prefix='mino-self-update-') as directory:
+                source = install_skills._clone_repository(install_skills.DEFAULT_REPO, 'main', Path(directory), 180)
+                for action in skills:
+                    try:
+                        current = check_updates._read_version(Path(action['root']) / 'VERSION')
+                        relation = check_updates._compare_state(current, action['latest'])
+                        if relation != 'update_available':
+                            receipt['actions'].append({'id': action['id'], 'state': 'skipped_current' if relation == 'current' else 'unknown',
+                                                       'current': current, 'reason': 'Installed version changed after preflight; never downgrade'})
+                            policy.atomic_write(receipt_path, receipt)
+                            continue
+                        result = install_skills.install_from_source(source, Path(action['root']), action['latest'])
+                        receipt['actions'].append({'id': action['id'], 'state': 'succeeded', 'version': result['version']})
+                        changed = new_session = True
+                    except (OSError, ValueError, install_skills.InstallError) as exc:
+                        receipt['actions'].append({'id': action['id'], 'state': 'failed', 'reason': str(exc)})
+                    policy.atomic_write(receipt_path, receipt)
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            receipt['actions'].append({'id': 'skills', 'state': 'failed', 'reason': str(exc)})
+
+    # A fresh interpreter inspects the new hook sources after replacing skills.
+    fresh = command_json([sys.executable, str(Path(__file__).with_name('check_updates.py')), '--json', '--refresh'], 90) if changed else checks
+    for action in policy.authorize(fresh, approved)['automatic_actions']:
+        if action['kind'] not in {'install_routing_policy', 'install_codex_guard'}:
+            continue
+        try:
+            result = command_json(action['command'])
+            if result.get('state') != 'current':
+                raise ValueError('Managed routing/hooks did not verify current')
+            receipt['actions'].append({'id': action['id'], 'state': 'succeeded'})
+            changed = True
+            new_session |= result.get('requires_new_session') is True
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            receipt['actions'].append({'id': action['id'], 'state': 'failed', 'reason': str(exc)})
+        policy.atomic_write(receipt_path, receipt)
+
+    previous = receipt.get('scout_operation')
+    scout = next((a for a in actions if a['kind'] == 'update_scout'), None)
+    if previous and previous.get('state') != 'succeeded':
+        if previous.get('transport') == 'cli':
+            try:
+                executable = check_updates.shutil.which('mino-scout')
+                if not executable:
+                    raise ValueError('Scout CLI unavailable; keep the original operation')
+                result = poll_local({**previous, 'command': [executable]}, wait_seconds)
+                receipt['scout_operation'] = {**previous, **result}
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                receipt['actions'].append({'id': 'scout', 'state': 'unknown', 'reason': str(exc)})
+        else:
+            receipt['next_tool'] = {'name': 'scout_update_status', 'arguments': {
+                'node_id': previous['node_id'], 'operation_id': previous['operation_id']}}
+    elif scout:
+        try:
+            status = command_json([scout['command'][0], 'status'], 15)
+            if status.get('running') is True:
+                receipt['scout_operation'] = scout_handoff(scout, status)
+                receipt['next_tool'] = receipt['scout_operation'].pop('next_tool')
+            elif status.get('running') is False:
+                old_status = command_json([scout['command'][0], 'update-status', scout['operation_id']], 15)
+                if old_status.get('operation_id') != scout['operation_id']:
+                    raise ValueError('Scout status returned a different operation')
+                receipt['scout_operation'] = {k: scout[k] for k in ('operation_id', 'build_id', 'release_tag')}
+                receipt['scout_operation'].update(node_id=status.get('scout_id', ''), state=old_status['state'],
+                                                  transport='cli', executable=scout['command'][0])
+                if old_status.get('state') == 'not_found':
+                    receipt['scout_operation']['state'] = 'submitting_local'
+                    policy.atomic_write(receipt_path, receipt)
+                    command_json(scout['command'])
+                result = poll_local(scout, wait_seconds)
+                receipt['scout_operation'] = {**receipt.get('scout_operation', {}), **result}
+                changed |= result.get('state') == 'succeeded'
+            else:
+                raise ValueError('Scout running status is unknown; do not stop or replace it')
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            receipt['actions'].append({'id': 'scout', 'state': 'unknown', 'reason': str(exc)})
+    policy.atomic_write(receipt_path, receipt)
+    final = command_json([sys.executable, str(Path(__file__).with_name('check_updates.py')), '--json', '--refresh'], 90) if changed else fresh
+    final = policy.authorize(final, approved)
+    failed = (any(a['state'] in {'failed', 'unknown'} for a in receipt['actions'])
+              or (receipt.get('scout_operation') or {}).get('state') in {'failed', 'rolled_back', 'needs_operator', 'not_found'})
+    pending = bool(receipt.get('next_tool')) or final.get('update_available') or final.get('consent_required') or not final.get('check_complete')
+    receipt.update(updated_at=int(time.time()), state='failed' if failed else 'pending' if pending else 'current',
+                   changed=changed, requires_new_session=new_session, checks=final,
+                   next_action='Execute/query next_tool through Mino MCP and record-scout its original receipt.'
+                               if receipt.get('next_tool') else 'Inspect remaining unknown/consent actions.' if pending else 'Maintenance verified.')
+    policy.atomic_write(receipt_path, receipt)
+    return receipt
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--policy-path', type=Path)
+    parser.add_argument('--json', action='store_true')
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('status')
+    commands.add_parser('disable')
+    enable = commands.add_parser('enable', help='Only after the human explicitly requests automatic updates')
+    enable.add_argument('--components', default='skills,scout,routing,hooks')
+    runner = commands.add_parser('run')
+    runner.add_argument('--session-id')
+    runner.add_argument('--refresh', action='store_true')
+    runner.add_argument('--wait-seconds', type=float, default=120)
+    record = commands.add_parser('record-scout')
+    record.add_argument('--file', type=Path, required=True, help='Original MCP maintenance data, not a generated success claim')
+    args = parser.parse_args(argv)
+    path = args.policy_path or policy.policy_path()
+    receipt_path = path.with_name('last-self-update.json')
+    try:
+        if args.command == 'status':
+            result = {'path': str(path), 'policy': policy.read_policy(path)}
+            if receipt_path.exists():
+                receipt = policy.read_document(receipt_path)
+                result['last_update'] = {k: receipt[k] for k in (
+                    'state', 'updated_at', 'scout_operation', 'next_tool', 'requires_new_session') if k in receipt}
+        else:
+            with maintenance_lock(path.with_name('self-update.lock')):
+                if args.command == 'disable':
+                    current = policy.read_policy(path)
+                    current.update(schema=1, enabled=False, scout=False, skill_roots=[])
+                    policy.atomic_write(path, current)
+                    result = {'enabled': False}
+                elif args.command == 'enable':
+                    components = set(args.components.split(','))
+                    if not components or components - {'skills', 'scout', 'routing', 'hooks'}:
+                        raise ValueError('Unsupported maintenance components')
+                    result = policy.enable_policy(check_updates.get_checks(8), components, path)
+                elif args.command == 'record-scout':
+                    result = record_scout(receipt_path, policy.read_document(args.file))
+                else:
+                    checks = check_updates.get_checks(8, args.session_id, args.refresh)
+                    result = run_maintenance(checks, policy.read_policy(path), receipt_path,
+                                             min(600, max(0, args.wait_seconds)))
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        print(json.dumps({'state': 'unknown', 'error': str(exc)}, ensure_ascii=False))
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 1 if result.get('state') == 'failed' else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

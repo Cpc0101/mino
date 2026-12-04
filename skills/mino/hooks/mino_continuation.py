@@ -31,7 +31,7 @@ NO_PROGRESS_SECONDS = 300
 TURN_DIR_NAME = "mino-turn-timing"
 MAX_TURN_TOOL_KINDS = 48
 SETUP_TOOL_NAMES = {"mcp__mino__tool_search", "mcp__mino__agent_guide"}
-SETUP_SCRIPT_MARKERS = ("check_updates.py", "agent_preferences.py", "install_codex_guard.py")
+SETUP_SCRIPT_MARKERS = ("check_updates.py", "self_update.py", "agent_preferences.py", "install_codex_guard.py")
 LOCAL_SHELL_NAMES = {"exec", "exec_command", "shell", "shell_command", "bash",
                      "functions.exec", "functions_exec", "functions.exec_command", "functions_exec_command"}
 

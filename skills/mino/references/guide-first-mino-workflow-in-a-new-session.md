@@ -8,11 +8,12 @@ python3 "<mino-skill-dir>/scripts/check_updates.py" --json
 
 It compares local `VERSION` and `mino-scout update-check`, and reports `routing_policy` and `codex_guard`. Read top-level `overall_state`; unavailable network yields `unknown` with `check_complete=false`, not “up to date.” Run once per session, not before every request.
 
-2. If installation/update is needed, ask first and execute after explicit approval:
+2. Execute maintenance already authorized by the request or self-update policy; ask only for unapproved actions:
+   - An explicit update request is consent for its stated scope, not a reason to ask again. For explicitly requested ongoing updates enable self_update.py once. Execute automatic_actions via `self_update.py run --session-id <real-id>` and verify final checks. See [maintenance](../../update-skills/SKILL.md).
    - For `consent_required=true`, present each `consent_actions[].question` and `impact`. The agent performs approved actions; never ask the user to copy commands or edit `AGENTS.md` manually.
    - Approval may cover all or selected actions. Preserve unapproved state; OS permission dialogs and this consent gate are separate.
    - Skill updates: run the returned command, copy real directories from GitHub, validate the target version and reject symlinks. Stop business work after the update and request a new session because live reload is not assured.
-   - Scout updates: use only the returned fixed `build_id`/`release_tag`, explain stop/replacement and possible execution interruption, then execute after approval. Do not use `latest`, lose running tasks, or replay unknown writes.
+   - Scout updates use fixed build/release/operation identities. Running nodes use scout_update/scout_update_status MCP gates, never CLI stop. During ordinary QA defer busy maintenance; explicit maintenance may queue the bounded idle wait. Save original MCP data via self_update.py record-scout. Acceptance/waiting is pending, not updated.
    - Missing Scout: ask using the install action before requesting MCP `scout_install_token`; after approval run the matching local OS installer. Never expose/store the one-time credential.
    - For an old CLI without update-check or missing manifest, query MCP `scout_release_meta` and compare `mino-scout status`; if still unverifiable, retain `unknown`.
 

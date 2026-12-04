@@ -72,7 +72,11 @@ Codex 首次配置还要检查 `$CODEX_HOME/AGENTS.md`（默认 `~/.codex/AGENTS
 
 ## 更新
 
-开始 Mino 工作流时，`mino` 技能的 `scripts/check_updates.py` 会只读检查 Skill、本机 Scout 和持久路由状态；`overall_state=unknown` 表示检查未完成，不是已最新。需要变更时输出 `consent_required=true` 和可执行的 `consent_actions`：Agent 先说明版本与影响并询问，用户明确同意后直接执行对应安装动作，不让用户手工复制命令或编辑文件。未安装 Scout 时会先询问；同意后再经 MCP `scout_install_token` 安装。
+用户明确要求更新时，即已授权该范围，Agent 应说明影响后直接执行并核验，不重复询问。用户要求持续自更新时，执行 `skills/mino/scripts/self_update.py enable`，再执行 `run --refresh`；默认仅覆盖当时已安装的客户端目录、Scout 和已存在的托管路由/hooks。`disable` 撤销后续授权，不取消已派发的操作。
+
+`check_updates.py` 仍只读，输出已授权的 `automatic_actions` 与待确认的 `consent_actions`；执行器共享一次官方源码检出，更新真实目录、刷新已有 hooks，再核验版本。运行中的 Scout 不强停，走 MCP 固定版本维护门禁，既有任务结束后才升级。测试启动遇到繁忙节点时延期可选维护，不为了更新先阻塞测试。未安装、新目录、冲突、未知、失败不自动放行；接单/排队不算更新完成。回执在 OS 用户配置目录下 `mino/last-self-update.json`，不读写客户端认证或业务任务真源。
+
+开始 Mino 工作流时，`mino` 技能的 `scripts/check_updates.py` 会只读检查 Skill、本机 Scout 和持久路由状态；`overall_state=unknown` 表示检查未完成，不是已最新。尚未授权的变更输出 `consent_required=true` 和可执行的 `consent_actions`：Agent 说明版本与影响，仅询问未获授权的动作，获准后直接执行，不让用户手工复制命令或编辑文件。未安装 Scout 时会先询问；同意后再经 MCP `scout_install_token` 安装。
 
 如果客户端总是抢用 Computer Use，可让 Agent 先执行 `skills/mino/scripts/install_routing_policy.py --check`，说明差异并征得同意后再 `--apply`。路由块只是行为约束；要阻断 `cua_repl`、屏幕捕获，以及 `node_repl` 中夹带的 Playwright/Puppeteer 等浏览器自动化，可再检查会话级 `skills/mino/scripts/install_codex_guard.py --check`，经确认后 `--apply`，安装可撤销的 Codex `PreToolUse` guard。默认不阻断普通任务；Agent 仅在明确测试会话中通过 `--activate-session <session_id>` 启用保护，结束或切换任务时 `--deactivate-session <session_id>`。普通 JS 计算和文件处理仍可使用。安装后必须新开会话，并在 `/hooks` 中审查并信任该用户级 hook；未信任时 Codex 会跳过。该 guard 仍不是完整 sandbox；需要不可绕过的强制边界时，必须由管理员在 `requirements.toml` 关闭 Computer Use/Browser。
 

@@ -21,6 +21,21 @@ For consent_required=true, use each consent_actions question/impact/stable ID. S
 - install_scout: ask first, then onboarding MCP scout_install_token and matching installer; no credential exposure.
 - resolve_conflict/repair_error: read-only diagnosis/explanation, no deleted partial markers/overwrites/invented installers.
 
+## Authorized self-update
+
+An explicit update/self-update request already approves its stated scope: explain the impact and execute, not another permission question. Enable ongoing updates only when the user requests them:
+
+```bash
+python3 "<mino-skill-dir>/scripts/self_update.py" enable
+python3 "<mino-skill-dir>/scripts/self_update.py" run --refresh
+python3 "<mino-skill-dir>/scripts/self_update.py" status
+python3 "<mino-skill-dir>/scripts/self_update.py" disable
+```
+
+`enable --components skills,scout,routing,hooks` snapshots only already installed components and exact managed paths in the OS user's config directory (`mino/self-update.json`). Enable only requested components. `check_updates.py` remains read-only and splits policy-authorized `automatic_actions` from `consent_actions`. `run` shares one official source checkout across roots, installs real directories, refreshes existing managed hooks/routing from updated sources, and checks actual versions again. Missing installs, new client roots, conflicts, unknown states and downgrades are never silently approved. No policy means check-only. Unrelated skills, client auth and task recovery records are preserved. New sessions load instructions; the updater never activates QA or trusts hooks for the user.
+
+The CLI update requires a stopped installed node. A running node is not proof that it is idle: never stop it to make the CLI accept an update. The runner returns a fixed `next_tool`; discover its current MCP schema, match scout_list to the local CLI node identity, and submit scout_update once with the exact operation/build/release. Query only scout_update_status for that operation. The server waits for idle and fences new admissions without interrupting existing tasks. On ordinary QA startup, defer busy-node maintenance rather than queue a hold ahead of testing; explicit maintenance can queue the bounded idle wait. Write original MCP `data` to workspace JSON, then run `self_update.py record-scout --file <file>`; mismatched identities and unverified running builds are rejected. Pending/unknown operations are not up to date. A previous unresolved operation returns status-only even if another release appears. Failed local updates retain their original operation; do not delete locks, force recovery or invent a replacement ID.
+
 ## Real directories, not symlinks
 
 Do not symlink installed skills to local business/source repositories. Clone the official GitHub source once, validate, and copy real directories/files. install_skills.py rejects source/root symlinks.

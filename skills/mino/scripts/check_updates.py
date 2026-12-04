@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -523,6 +524,15 @@ def _build_consent_actions(
 
 
 def run_checks(timeout: float) -> dict:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        skill_future = pool.submit(_latest_skill, timeout)
+        scout_future = pool.submit(_check_scout, timeout)
+        latest, latest_source, latest_error = skill_future.result()
+        scout, scout_needs_update = scout_future.result()
+    return _assemble_checks(latest, latest_source, latest_error, scout, scout_needs_update)
+
+
+def _latest_skill(timeout: float) -> tuple[str, str, str]:
     latest = os.environ.get("MINO_SKILL_LATEST_VERSION", "").strip().lstrip("vV")
     latest_source = "override" if latest else ""
     latest_error = ""
@@ -532,8 +542,11 @@ def run_checks(timeout: float) -> dict:
         except Exception as exc:
             latest_error = f"无法读取最新技能版本: {exc}"
 
+    return latest, latest_source, latest_error
+
+
+def _assemble_checks(latest, latest_source, latest_error, scout, scout_needs_update) -> dict:
     skills, needs_update = _check_skills(latest, latest_error)
-    scout, scout_needs_update = _check_scout(timeout)
     routing_policy = _check_routing_policy()
     codex_guard = _check_codex_guard()
     actions = _build_consent_actions(skills, scout, routing_policy, codex_guard)
@@ -611,34 +624,41 @@ def main(argv: list[str] | None = None) -> int:
     if args.readiness_only:
         print(json.dumps(readiness_checks(timeout), ensure_ascii=False, indent=2))
         return 0
-    if not args.session_id:
+    from update_policy import authorize
+    out = authorize(get_checks(timeout, args.session_id, args.refresh, args.session_cache_dir))
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+def get_checks(timeout: float, session_id: str | None = None, refresh: bool = False,
+               session_cache_dir: Path | None = None) -> dict:
+    if not session_id:
         out = run_checks(timeout)
     else:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hooks'))
         import mino_continuation as state
-        base = args.session_cache_dir or Path(os.environ.get('CODEX_HOME') or str(Path.home() / '.codex')) / 'hooks'
-        with state.session_transaction(args.session_id, base):
-            path = state.session_checks_path(args.session_id, base)
+        base = session_cache_dir or Path(os.environ.get('CODEX_HOME') or str(Path.home() / '.codex')) / 'hooks'
+        with state.session_transaction(session_id, base):
+            path = state.session_checks_path(session_id, base)
             checks = state.read_json(path)
             fingerprint = local_fingerprint(base)
-            previous = checks.get('preflight') if checks.get('session_id') == args.session_id else None
-            if (not args.refresh and isinstance(previous, dict)
+            previous = checks.get('preflight') if checks.get('session_id') == session_id else None
+            if (not refresh and isinstance(previous, dict)
                     and previous.get('fingerprint') == fingerprint
                     and isinstance(previous.get('result'), dict)
                     and previous['result'].get('check_complete') is True):
                 out = {**previous['result'], 'cache_hit': True}
             else:
                 out = run_checks(timeout)
-                if checks.get('session_id') != args.session_id:
-                    checks = {'session_id': args.session_id, 'completed': {}}
+                if checks.get('session_id') != session_id:
+                    checks = {'session_id': session_id, 'completed': {}}
                 checks.pop('preflight', None)
                 checks.setdefault('completed', {}).pop('startup:preflight', None)
                 if out.get('check_complete') is True:
                     checks['preflight'] = {'fingerprint': local_fingerprint(base), 'result': out}
                     checks['completed']['startup:preflight'] = {'checked_at': out['checked_at'], 'fingerprint': local_fingerprint(base)}
                 state.atomic_write(path, checks)
-    print(json.dumps(out, ensure_ascii=False, indent=2))
-    return 0
+    return out
 
 
 def local_fingerprint(base: Path | None = None) -> str:
