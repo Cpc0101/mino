@@ -67,14 +67,14 @@ Existing Scout with the target device visible completes this gate. Otherwise exp
 3. Execute the matching local command under client permissions; any permission refusal stops, not a manual-paste workaround.
 4. Query scout_install_status if available, otherwise scout_list/local CLI, until the node appears; use bounded status reads.
 5. Verify mino-scout/probe locally and online node/device inventory via MCP.
-6. Check plugin_status, then install only missing channel programs/plugins through MCP:
+6. Check plugin_status, then install only missing Scout channel programs through MCP:
 
 | Target | Program/plugin |
 |---|---|
 | Web | node_channel_program(node_id,tool_id=chromium,action=install) |
 | Android keyboard | tool_id=adb.keyboard |
 | iOS | tool_id=appium |
-| Feishu/Meego CLI | plugin_install cli.feishu/cli.meego |
+| Lark/Meegle/Figma sources | Agent connects using the official native skill from integration_entries; no Scout plugin installation |
 
 Reuse operation_id for retries. Missing OS permissions/dependencies (adb/WDA/screen recording/accessibility) need actual supported setup; do not edit Scout config. Device on another computer: that computer's agent follows the same installation flow; here query only authorized scout/device inventory. Never paste credentials for hand copying.
 

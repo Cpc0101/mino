@@ -35,7 +35,7 @@ A promise such as “I will continue/check/run” is commentary, never an unfini
 
 Control-plane facts come from authenticated Mino MCP; local Scout lifecycle/checks use `mino-scout` CLI. Target UI observation/actions must execute on Scout via `debug_case/debug_case_execute` or formal `case_run`, not silent Computer Use/Playwright/adb substitutes. Exceptions require explicit user tool choice or a checked and explained unavailability.
 
-Nexus is cloud-only at `https://nexus.minocc.top/mcp`. Never discover facts/tokens from local Nexus state, Codex auth/history, keychains, browser stores, environment dumps, private hosts, or development ports. On auth failure report the error and use onboarding OAuth repair. Feishu source cases use MCP `cli_query(plugin=feishu)`, not visible fragments. Never invent accounts, OTPs, source scope, or evidence.
+Nexus is cloud-only at `https://nexus.minocc.top/mcp`. Never discover facts/tokens from local Nexus state, Codex auth/history, keychains, browser stores, environment dumps, private hosts, or development ports. On auth failure report the error and use onboarding OAuth repair. Read Feishu source cases with the official native Lark skill and deliver their complete snapshot through `source_deliver`; never use visible fragments. Never invent accounts, OTPs, source scope, or evidence.
 
 Execute-only reuses locked workflow/source/revision and existing request/task/attempt recovery IDs; an authorized new formal rerun gets its own attempt; do not reread/init/design. New full-set work locks the machine-read source IDs; file counts are not coverage. Only sealed original Scout assertions prove PASS; acceptance, gestures, static checks, partial coverage, and heartbeats do not.
 
@@ -62,3 +62,7 @@ Fast startup still performs mandatory checks and locks the full source scope. Ev
 Automatic dispatch recovery retains up to 32 original request receipts in agent_context.checkpoint.agent_dispatches (request IDs, code/workspace hashes, fixed revision when supplied). Unknown transport results remain unknown; do not create a replacement request. Resume by reading the original receipt using the actual tool schema. Only a matching task view with explicit execution_pending updates waiting/terminal state. Terminal is not evidence or PASS. If the formal task ID is missing, discover `task_admission` and look up the original `client_request_id` read-only, then read `task_snapshot`. A missing result or older server without this tool leaves the request unknown; never replay it. agent_dispatch_capacity_exhausted means stop new writes and reconcile original requests; unresolved receipts are never evicted.
 
 For unknown-write states, scoped fences and original-request recovery, read [execution recovery](references/guide-agent-write-recovery.md).
+
+## Case-first and standards
+
+For new work apply [case-first execution](../mino/references/case-first.md) and [user standards](../quality-standards/SKILL.md). Freeze the whole source but prepare only the current case; ask immediately for business gaps, read the answer inbox at boundaries and verify before resuming affected cases. Native third-party sources use [official entrypoints](../tool-knowledge/SKILL.md), not Mino execution proxies. Existing execute-only source/script/profile bindings remain unchanged.

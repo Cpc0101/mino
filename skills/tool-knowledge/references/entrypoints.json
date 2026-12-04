@@ -1,0 +1,8 @@
+{
+  "contract": "native_delivery.v1",
+  "entries": [
+    {"id": "lark", "repository": "https://github.com/larksuite/cli", "skill": "https://github.com/larksuite/cli/tree/main/skills", "docs": "https://github.com/larksuite/cli#readme"},
+    {"id": "meego", "repository": "https://github.com/larksuite/meegle-cli", "skill": "https://github.com/larksuite/meegle-cli/tree/main/skills/meegle", "docs": "https://github.com/larksuite/meegle-cli#readme"},
+    {"id": "figma", "repository": "https://github.com/figma/mcp-server-guide", "skill": "https://github.com/figma/mcp-server-guide", "docs": "https://developers.figma.com/docs/figma-mcp-server/"}
+  ]
+}

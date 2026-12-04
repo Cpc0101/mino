@@ -14,7 +14,8 @@
 | `repo-config` | 已绑定仓写 `config.yaml` / pages；`check` + `repo_apps_sync` |
 | `brief-test` | 把需求提示词收成开工简报：环境、测试端、本次范围、数据矩阵和运营前置 |
 | `design-test-cases` | 多资料、审核记忆与历史基线驱动人工用例设计和增量维护 |
-| `tool-knowledge` | 固定官方 Lark 操作知识，适配当前 Scout CLI 契约与只读 Figma 来源 |
+| `tool-knowledge` | 官方 Lark/Meegle/Figma 入口；Agent 原生调用，Mino 只接收来源与回执 |
+| `quality-standards` | 用户可编辑的用例/缺陷规范、固定版本与生命周期 |
 | `product-context` | 合并需求、设计/原型与审核知识，区分声明、实现和实测，再定向验证 |
 | `retain-test-knowledge` | 将有效决策、纠正、实现映射与数据准备经验提为带来源的知识候选 |
 | `analyze-test-case` | 固定人工用例原文，识别前置/操作/预期与缺口 |
@@ -98,13 +99,15 @@ Codex 首次配置还要检查 `$CODEX_HOME/AGENTS.md`（默认 `~/.codex/AGENTS
 
 新版 Nexus 可选择 testing_plan：统一用例验证/数据遍历、逐环境适用范围、优先级、持久续接点和每分项同一次正式全量执行。累计通过不替代本轮全量；新模板报告保留各分项run与缺口。使用流程见 `skills/mino/references/testing-plan.md`。外部聊天仍需客户端接续，不声明托管Agent自动唤醒；本仓修改不自动安装到用户技能目录。
 
-## 设计来源与工具知识
+## 外部入口、标准与逐例执行
 
-新增 `tool-knowledge` / `product-context` 技能源码：官方 Lark 关键操作参考固定提交和 SHA256，不自动安装第三方 Skill；`skills/tool-knowledge/scripts/sync_upstream.py` 只读校验锁文件，`--restore` 只恢复同一提交字节，不升级。Figma 官方 Skills/REST 作为有来源的参考，不把开发编辑流程直接当成测试流程。
+Lark CLI、Meegle CLI、Figma MCP 由 Agent 通过官方 Skill 自行连接与调用；Mino 不再安装、认证或代理执行。`integration_entries` / `skills/tool-knowledge/references/entrypoints.json` 仅保留官方入口和文档。完整用例原文以 `source_deliver` 接收，来源修订、完整 ID 清单、顺序和哈希固定后才初始化工作流；外部写入通过 `source_write_receipt` 保留原请求与读回。旧代理接口明确返回退役错误；不迁移或删除已保存凭据。
 
-配套 Scout/Nexus/Workbench 源码增加：节点私有 Figma PAT 配置、只读设计目录/固定版本节点与原型读取、资料库固定版本导入、上下文设计分区及同范围设计差异。设计数据不充当运行定位或 PASS。CLI 契约来自已安装程序的版本与帮助；表格资源 URL/身份经桥接验证，进程输出截断显式报错。
+新任务默认逐例执行：先锁全集、首例工作包只准备当前用例，后续五条仅作注意力索引。业务缺口按影响范围立即提问；答案收件箱、读取与核验分开，未核验信息阻止受影响用例正式准入，独立用例继续。看板直接显示有效判定、阻塞、当前用例和证据推进，不将心跳或 skip 计作验证。
 
-新版本部署后，在 Workbench「Scout → 设计资料」配置只读 Figma 凭据，再在需求「资料 → 关联资料 → Figma 固定版本」读取目录并选节点；导入修订以设计资料关联后，构建上下文会显示设计节点、原型交互、入口和缺口。用户环境安装、服务升级、真实 Figma/飞书账号验证及模型效果评测不由源码检查替代。
+Workbench 质量资产新增规范、缺陷和外部入口：预设为 IEEE/29119/ISTQB 的裁剪参考，不宣称符合性认证；用户可编辑字段、映射、质量与操作规则。任务与资产冻结规范修订；用例归档保留脚本和历史，缺陷支持版本化修改、关闭、重新打开与恢复。
+
+以上是源码变更，不自动更新运行中的 Scout/Nexus/Workbench、安装 Skill 或修改用户 AGENTS.md。
 
 ### Agent P0 启动与恢复工具
 

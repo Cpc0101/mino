@@ -15,7 +15,7 @@ The brief replaces manual organization, not approval. Publish it visibly, then c
 2. requirement_list: align title/links or register the known requirement below.
 3. resource_env_get: use existing environment names alongside config.yaml envs.
 4. repo_apps_get: align app keys/platform/environment identity.
-5. MCP cli_query/feishu: documents use `docs +fetch`, doc=<URL>, doc-format=markdown; sheets use wiki +node-get → sheets +sheet-list → sheets +cells-get. Keep token/sheet_id/range/revision; use actual CLI help options.
+5. Official native Lark skill: documents use `docs +fetch`, doc=<URL>, doc-format=markdown; sheets use wiki +node-get → sheets +sheet-list → sheets +cells-get. Keep token/sheet_id/range/revision; use actual CLI help options.
 6. When operational configuration is explicitly requested, read available `zhw-ops-shared` and query/write/read back test/qa within this task.
 
 Preserve actual permission/truncation/CLI errors; failed reading is not an empty sheet. Continue independent work.
@@ -74,7 +74,7 @@ Compare current revision/rows with original workflow via agent_workflow_get only
 
 For prep=ops_config, perform requested configuration first and read back, then validate UI. Use zhw-ops-shared for test/qa; production keeps existing ops-cli boundaries. Successful readback proves preparation, not business PASS. Failed dependent cells remain blocked; others proceed.
 
-When case design/writeback is requested and the sheet is empty or matrix expectations lack rows, use supported MCP cli_execute/Feishu writes with original-source expectations. Check help/schema before writing; include required CLI confirmation flags for already-authorized writes. Read back the same range before analyze-test-case. Write result rows to the user's requested sheet without editing original expectations. Missing write capability becomes a concrete gap; no browser substitution.
+When case design/writeback is requested and the sheet is empty or matrix expectations lack rows, use official native Lark skill writes with original-source expectations. Check help/schema before writing; include required CLI confirmation flags for already-authorized writes. Read back the same range before analyze-test-case. Write result rows to the user's requested sheet without editing original expectations. Missing write capability becomes a concrete gap; no browser substitution.
 
 ## Handoff
 

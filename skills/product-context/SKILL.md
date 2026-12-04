@@ -25,7 +25,7 @@ Represent each relevant path as entry → role/precondition → current state �
 
 ## Freeze and consume the existing Nexus package
 
-Machine-read source content through the appropriate Mino adapter. Save immutable `quality_document_save` or `quality_document_figma` revisions and bind exact IDs; record failed/partial sources honestly. Existing reviewed application knowledge stays in Nexus, not this generic skill.
+Machine-read source content through the appropriate official native Agent skill. Save immutable `quality_document_save` revisions and bind exact IDs; record failed/partial sources honestly. Existing reviewed application knowledge stays in Nexus, not this generic skill.
 
 Build `quality_context_build` with requirement/apps/platform/environment/channel/build, retaining context_id/content_hash. Read required rules/documents/cases/memories/issues and relevant `design_nodes`, `design_interactions`, `design_flows`, `design_gaps` through next_offset/total. Legacy servers lacking design sections expose the exact document revision instead; disclose that no structured server integration exists.
 
@@ -44,3 +44,7 @@ Source/UI drift, mapping repair or stalled probes: read [source/runtime calibrat
 ## Source authority for conflicting expectations
 
 Apply [source authority](references/source-authority.md) before treating a source disagreement as a blocker. Functional logic: confirmed chat > PRD > technical > Figma > cases. UI interaction: confirmed chat > Figma > PRD > technical > cases. Preserve the decision audit; same-rank conflicts need explicit replacement evidence, not timestamps or runtime behavior. Only unresolved decisions block dependent cases. Frozen source/revision changes use the supported change mechanism, not silent baseline edits.
+
+## Case-first and standards
+
+For new work apply [case-first execution](../mino/references/case-first.md) and [user standards](../quality-standards/SKILL.md). Freeze the whole source but prepare only the current case; ask immediately for business gaps, read the answer inbox at boundaries and verify before resuming affected cases. Native third-party sources use [official entrypoints](../tool-knowledge/SKILL.md), not Mino execution proxies. Existing execute-only source/script/profile bindings remain unchanged.

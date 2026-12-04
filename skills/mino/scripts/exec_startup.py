@@ -238,7 +238,7 @@ class StartupAudit:
             sub = item.get('type')
             if sub == 'function_call':
                 name, args = tool_identity(item.get('name'), item.get('arguments'))
-                if name.startswith('agent_') or name in {'case_run', 'debug_case', 'debug_case_execute', 'cli_query'}:
+                if name.startswith('agent_') or name in {'case_run', 'debug_case', 'debug_case_execute', 'integration_entries', 'source_deliver', 'source_write_receipt'}:
                     ident = item.get('call_id')
                     if ident not in self.seen_calls:
                         self.pending_calls[ident] = (item.get('name'), item.get('arguments'))

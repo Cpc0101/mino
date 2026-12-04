@@ -127,12 +127,13 @@ class ProgressiveContextTests(unittest.TestCase):
     def test_reviewed_rerun_writeback_transitions_continue_until_report(self):
         self.rerun_execution('review_formal')
         query = {'workflow_id': 'wf', 'section': 'execution', **self.ledger()['execution_query']}
-        for action, tool in (('writeback', 'case_sheet_writeback'), ('reconcile_writeback', 'case_sheet_reconcile')):
-            arguments = {'workflow_id': 'wf', 'case_id': 'C1'}
+        for action, tool in (('writeback', 'integration_entries'), ('reconcile_writeback', 'integration_entries')):
+            arguments = {'project_id': 'project-fixture'}
+            receipt_context = {'workflow_id': 'wf', 'case_id': 'C1', 'provider': 'lark', 'verdict': 'passed'}
             if action == 'reconcile_writeback':
-                arguments['writeback_id'] = 'durable-original-write'
+                receipt_context['reconciles_request_id'] = 'durable-original-write'
             next_action = {'action': action, 'case_id': 'C1', 'required_action': {
-                'action': action, 'tool': tool, 'arguments': arguments}}
+                'action': action, 'tool': tool, 'arguments': arguments, 'receipt_context': receipt_context}}
             self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__agent_workflow_get', tool_input=query,
                           tool_response={'ok': True, 'data': {'workflow_id': 'wf', 'case_order': 'source_desc',
                                                             'next_action': next_action}})

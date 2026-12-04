@@ -1280,7 +1280,7 @@ def record_execution_view(session_id: str, query: dict, view: dict) -> None:
     checkpoint = [view["workflow_id"], query.get("case_order", "locked"),
                   action.get("action"), unit, reason, task_id, action.get("revision"), recovery,
                   query.get("rerun_case_ids"), query.get("rerun_request_id"), client_request_id,
-                  required_action.get("arguments"), execution_state, view.get("revision")]
+                  required_action, execution_state, view.get("revision")]
     token = hashlib.sha256(json.dumps(checkpoint, ensure_ascii=False).encode()).hexdigest()
     delivered_query = (action.get("action") == "report" and ledger.get("query_delivery_confirmed")
                        and ledger.get("checkpoint_report", {}).get("state_token") == token)
@@ -1413,21 +1413,16 @@ def execution_context(ledger: dict) -> str:
                 + request_context)
     if action in {"writeback", "reconcile_writeback"}:
         required = ledger.get("execution_required_action", {})
-        tool = "case_sheet_reconcile" if action == "reconcile_writeback" else "case_sheet_writeback"
-        arguments = required.get("arguments", {})
-        mechanism = (
-            "Reconcile the original durable writeback_id read-only; never replay an unknown write, "
-            "create a replacement writeback or redispatch the admitted test."
-            if action == "reconcile_writeback" else
-            "Use the original linked agent_task_id, judged sealed-evidence candidate and verified result-column binding. "
-            "Only a confirmed durable receipt completes writeback; acceptance is not confirmation."
-        )
-        return ("[Mino execute-only " + action + "] Follow " + tool + " arguments="
-                + json.dumps(arguments, ensure_ascii=False) + ". " + mechanism + request_context
-                + " After an evidenced receipt change, refresh the original request once and follow the server transition. "
-                "Do not repeatedly read an unchanged query or replace the rerun identity. "
-                "Server report means query complete, not PASS or final workflow delivery. "
-                "Unresolved writes and genuine blockers require a non-final checkpoint. A user task switch takes precedence.")
+        return ("[Mino execute-only " + action + "] Use the official native provider skill. "
+                "Retain server-required context=" + json.dumps(required, ensure_ascii=False) + ". "
+                "Mino does not execute provider writes. Do not call retired case_sheet_writeback or case_sheet_reconcile. "
+                "Reconcile an uncertain original request read-only; never replay it or redispatch the test. "
+                "After native write/readback, discover source_write_receipt and supply its complete schema, "
+                "original source/provider identity, formal receipt_set_hash and original request references. "
+                "For reconciliation supply reconciles_request_id and preserve the original uncertain receipt. "
+                "Only matching readback hashes and a confirmed receipt complete delivery. Use a verified result-column/object binding. "
+                + request_context + " After a new evidenced receipt, refresh the original request once. "
+                "No new evidence: deliver a non-final checkpoint, not a polling loop. A task switch takes precedence.")
     if ledger.get("execution_action") == "review_formal":
         return ("[Mino execute-only review_formal] Read original sealed evidence for task_id="
                 + str(ledger.get("execution_task_id", ""))

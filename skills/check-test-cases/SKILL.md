@@ -74,7 +74,7 @@ Exit 1 for error/warning, 0 for info only. Resolve warning-related dynamic gaps 
 | check_page_only | Add actual business text/state/count/data assertions; page arrival belongs in prep/action |
 | assertion_constant | Compare observed actual values with source expectations, not equal constants |
 | check_assertion_unresolved | Verify helper's assertion/result in actual check execution |
-| source_remote/info | Keep CASE_SOURCE and verify remote mapping/coverage at runtime; not a defect |
+| source_remote/info | Keep CASE_SOURCE and verify frozen-source mapping and actual assertion coverage at runtime; not a defect |
 | source_dynamic/source_unmapped warning | Verify dynamic coverage in execution records; unknown is not PASS |
 | source_*/expectations_missing | Repair source configuration/reference IDs/types/coverage; do not delete expectations |
 | cases_missing | Continue implementation; configuration is not completed cases |

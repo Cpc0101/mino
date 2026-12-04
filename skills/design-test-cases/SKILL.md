@@ -13,7 +13,7 @@ Start only explicit QA through [mino](../mino/SKILL.md). Product development, ar
 
 - Use stable `quality_feature_save` feature IDs and per-release `requirement_save` requirement IDs/feature_id. Multiple app documents about the same requirement share its identity.
 - Read `quality_requirement_documents`; register requirement/technical/API/config/model-table/decision/case sources per app with role/app_ids/relation. Unread links are not complete documentation.
-- Read Feishu documents through MCP `cli_query(plugin="feishu")`; sheets use wiki +node-get → sheets +sheet-list → sheets +cells-get. Follow current help/schema for commands/pages/ranges. Other sources use supported machine-reading tools.
+- Read Feishu documents through the official native Lark skill; sheets use wiki +node-get → sheets +sheet-list → sheets +cells-get. Follow current help/schema for commands/pages/ranges. Other sources use supported machine-reading tools.
 - `quality_document_save` stores actual content, 2D tables, source_url, and provenance (revision/sheet/range/full-reading basis). Updates require document_id/expected_revision; bind exact revision_id with `quality_requirement_document_bind`. Preserve stable request_id for unknown responses; query/retry the same request, not a new identity.
 - Mark completeness honestly: failed/partial/unknown/not_read are not complete. Locate conflicting statements and applicable surfaces; apply source authority before blocking, never current code behavior.
 
@@ -61,3 +61,7 @@ For new/changed requirements or missing page-entry knowledge, read [product cont
 Resolve source differences using [source authority](../product-context/references/source-authority.md): functional logic uses confirmed chat > PRD > technical > Figma > cases; UI interaction uses confirmed chat > Figma > PRD > technical > cases. Adopt the highest applicable explicit decision and continue, preserving adopted/overridden anchors, revisions, target/timezone and affected case IDs. Only unresolved highest-rank contradictions or missing decisions block dependent cases (requirement_conflict/requirement_pending); observations are not an oracle, and independent untouched cases remain not-executed.
 
 Do not publish the dependent draft as a confirmed expectation or silently remove it from locked expected_units. It cannot be a smoke acceptance gate until resolved. If smoke scope is not yet locked, select only confirmed independently runnable cases and disclose exclusions/counts. If already locked, preserve the blocked member and partial coverage; changing smoke selection requires explicit audited scope correction, not silent removal. Escalate the source decision, version the approved answer and re-lock the affected expectation before formal verification. Never use a pending member's exclusion to claim complete release coverage.
+
+## Case-first and standards
+
+For new work apply [case-first execution](../mino/references/case-first.md) and [user standards](../quality-standards/SKILL.md). Freeze the whole source but prepare only the current case; ask immediately for business gaps, read the answer inbox at boundaries and verify before resuming affected cases. Native third-party sources use [official entrypoints](../tool-knowledge/SKILL.md), not Mino execution proxies. Existing execute-only source/script/profile bindings remain unchanged.

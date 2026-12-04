@@ -12,8 +12,7 @@ from pathlib import Path
 import mino_continuation as continuation
 
 EXECUTE_ONLY_BLOCKED = {
-    "mcp__mino__figma_read",
-    "mcp__mino__quality_document_figma",
+    "mcp__mino__source_deliver",
     "mcp__mino__case_source_read",
     "mcp__mino__case_source_save",
     "mcp__mino__agent_workflow_init",

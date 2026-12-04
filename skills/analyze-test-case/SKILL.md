@@ -17,17 +17,13 @@ Convert existing manual cases into executable, reusable Python: fix WHAT to veri
 
 ## Full-set gate before the first script
 
-“All cases” means the original source details, not current `tests/` files or the runnable device subset. Read and lock the full manifest first. Feishu must use MCP `cli_query` with `feishu`:
-
-1. `wiki +node-get` resolves the actual node/object token.
-2. `sheets +sheet-list` supplies sheets, row bounds, and revision.
-3. `sheets +cells-get` reads the COMPLETE range; deduplicate stable IDs into `expected_case_ids`.
+“All cases” means the original source details, not current `tests/` files or the runnable device subset. Read and lock the full manifest first. Lark/Meegle/Figma sources use their official native Agent skills. Deliver the complete original table, ordered manifest and immutable revision through `source_deliver`; read the original delivery receipt after uncertainty. Do not use retired CLI proxies or target UI screenshots as source content.
 
 Use current CLI help for options. Do not expose credentials/tokens or dump full documents in replies/repositories. Other source types also require complete machine reading and version/hash.
 
 Record source_url; spreadsheet_token/sheet_id/range/revision or file hash; complete unique expected_case_ids/expected_total; implemented/path_validated/formal_verified/blocked/missing; missing/verification_missing/blocked_units/next_units; implementation_complete/verification_complete; all_implemented/all_verified (`complete` is only an implementation_complete compatibility alias).
 
-Obtain a successful `read_id` through `case_source_list → case_source_read`. Initialize using `source_read_id` and the full `target_matrix` (app/platform/environment/channel/build; language/input variants use full inputs_hash). Nexus locks source/expected_units from that receipt. `units` may be a subset, defaulting to all; the rest remain visible pending. Duplicate/empty IDs, truncated reading, or unconfirmed scope block locking—never guess. Compare current scripts against expected IDs, not vice versa. Any total claim must equal expected_total or explicitly disclose blocked/remaining IDs.
+Obtain a successful `read_id` through native `source_deliver`, or `case_source_list → case_source_read` for supported file/API sources. Initialize using `source_read_id` and the full `target_matrix` (app/platform/environment/channel/build; language/input variants use full inputs_hash). Nexus locks source/expected_units from that receipt. `units` may be a subset, defaulting to all; the rest remain visible pending. Duplicate/empty IDs, truncated reading, or unconfirmed scope block locking—never guess. Compare current scripts against expected IDs, not vice versa. Any total claim must equal expected_total or explicitly disclose blocked/remaining IDs.
 
 For each case:
 
@@ -40,22 +36,11 @@ Use node/text/data/visual evidence for every expectation. Ask only about concret
 
 ## Source variables and execution snapshots
 
-Feishu is the source-of-truth authoring entrance. New cases use top-level literal `CASE_SOURCE`, not duplicate YAML:
+External sources are read by the Agent's official native skill. New scripts declare a literal `CASE_SOURCE` with `kind="native_snapshot"`, generated from the current case's complete frozen work package using [prepare_case_binding.py](../tool-knowledge/scripts/prepare_case_binding.py). It copies the exact `source_case.text`, `text_hash`, `source_read_id`, `content_hash` and `source_ref`; it does not reread providers, invent expectations or prepare later cases.
 
-```python
-CASE_SOURCE = {
-    "kind": "feishu_sheet",
-    "url": "https://example.feishu.cn/wiki/TOKEN?sheet=SHEET_ID",
-    "sheet_id": "SHEET_ID",
-    "range": "A2:H1000",
-    "case_id": "order_total",
-    "columns": {"case_id": "A", "preconditions": "D", "steps": "E", "expectations": "F"},
-}
-```
+Scout loads this literal from captured repository/debug bytes. Formal execution compares its original receipt, source content hash and raw text with the Nexus execution contract. Existing `feishu_sheet` literals remain usable for fixed-revision formal execution using the already-locked contract, without a Scout Feishu plugin or remote reread. Legacy debug without an embedded native snapshot reports `source_agent_native_snapshot_required`; it cannot recover by using old provider credentials. Existing same-name YAML retains compatibility but cannot coexist with CASE_SOURCE.
 
-Use actual source URL/sheet/range/ID/columns. Match the unique cell ID, not a movable row number. Each precondition/action/expectation occupies one line; use stable `P1:`/`S1:`/`E1:` IDs or nonempty-line order when absent.
-
-Scout reads current source through its authorized local Feishu plugin before each execution, fixes content hash/location/read time, and archives it in that run. Users maintain Feishu and Python, not snapshot files. Failed/incomplete reading, duplicate IDs, absent expectations, or reference mismatch blocks execution; do not fall back to old snapshots.
+Each precondition/action/expectation occupies one line; preserve stable `P1:`/`S1:`/`E1:` IDs or nonempty-line order when absent. The native `content_sha256` pins the successful source receipt's content hash; a legacy Feishu literal's normalized raw-table hash is a different domain. Never substitute one for the other or relock execute-only source/revision to make a stale script pass.
 
 Map `prep/do/check(title, source_ref="P1/S1/E1")` to source items. Multiple blocks may reference one source item; changed source structure requires Python/business-assertion review. Static checking validates variable configuration; execution records prove source coverage/assertions. Existing same-name YAML is compatible, but delete it when migrating to CASE_SOURCE; never maintain two sources. Credentials/OTPs come from project account resources, not source variables/sheets.
 
@@ -76,3 +61,7 @@ Separate source prerequisites, required data, tested behavior, and auxiliary lab
 ## Source authority for conflicting expectations
 
 Apply [source authority](../product-context/references/source-authority.md) before treating a source disagreement as a blocker. Functional logic: confirmed chat > PRD > technical > Figma > cases. UI interaction: confirmed chat > Figma > PRD > technical > cases. Preserve the decision audit; same-rank conflicts need explicit replacement evidence, not timestamps or runtime behavior. Only unresolved decisions block dependent cases. Frozen source/revision changes use the supported change mechanism, not silent baseline edits.
+
+## Case-first and standards
+
+For new work apply [case-first execution](../mino/references/case-first.md) and [user standards](../quality-standards/SKILL.md). Freeze the whole source but prepare only the current case; ask immediately for business gaps, read the answer inbox at boundaries and verify before resuming affected cases. Native third-party sources use [official entrypoints](../tool-knowledge/SKILL.md), not Mino execution proxies. Existing execute-only source/script/profile bindings remain unchanged.
