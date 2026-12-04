@@ -30,6 +30,22 @@ While a debug execution is unknown, the client hook denies execute/reset for tha
 
 Local checkpoints keep retry_same_probe=false while any unresolved write exists. This is a conservative recommendation against dispatching another probe, not a ban on read-only recovery. Hook support is client-dependent and is not a server-side guarantee. No automatic deadline clears unknown or cancels an executing command.
 
+## Complete scope and incremental retests
+
+`scope_manifest` reports full source/selected counts and hashes and each target's full case count/hash. `pages.*.complete=false` or `response_complete=false` means a preview, not missing target admission. Read the needed `target_matrix` page or exported recipe before changing bindings; never initialize again to repair a truncated preview.
+
+For an explicitly authorized subset retest, retain the full source order/matrix and query `section=execution` with the exact ordered `rerun_case_ids` and stable `rerun_request_id`. Use the returned complete `run` recipe, including `rerun_base_run_id`, fixed revision and every frozen input combination of each selected case. A named incremental formal admission overlays its settled full-run lineage; an unmarked partial remains diagnostic. Unselected original formal PASS receipts remain traceable, not new executions. Spreadsheet PASS cells without original admissions are not reusable formal receipts. A missing original recipe is a binding gap, not permission to guess empty inputs or adopt source-table outcomes.
+
+Execute-only checkpoints use `execution` or `binding_recovery`; a legacy authoring phase is projected as a recovery gap without changing its stored profile, source, request IDs or unknown writes. Only audited same-task mode correction authorizes missing-script repair. Preserve the rerun query through review/writeback and compaction.
+
+## Verdict progress is a separate clock
+
+Track these separately: dispatch accepted, debug completed, evidence available, assertions judged, formal case verdict, source writeback verified. Probe notes and debug assertions do not produce formal verdicts. Nexus `coverage.business_progress` is authoritative for current admitted formal target/input receipts; local `counts` remain Agent-reported. A new rerun receipt fingerprint is progress even when the count is unchanged. An old native readback does not confirm a newer receipt set.
+
+Five minutes of tool activity without a new formal verdict yields a visible diagnostic, even while waiting; heartbeat/schema/list/shell/debug activity does not reset that business clock. Show the current case, original request/attempt, evidence and exact missing fact. Judge and persist each completed case and perform required native write/readback at case or small-batch boundaries, not only at final closeout. Post a bounded business question for a genuine information gap; fix invalid arguments/imports/decoding locally. Continue independent cases only when dependencies, original ordering and resource isolation permit. The notice neither cancels nor dispatches, releases leases, wakes a detached Agent, or changes a verdict.
+
+`all_targets_decided` includes sealed, admitted BLOCKED outcomes. `testing_closed` means all required assertions/targets fully judged; FAIL can satisfy judgment, BLOCKED cannot. `all_verified` means all PASS. `final=false` reports real stage outcomes and gaps; final reports require `testing_closed`, not all PASS. Native writeback/readback is independently visible and is not implied by either report state.
+
 ## Authentication-worker backoff
 
 `503 mcp_auth_unavailable` is a transient authentication-worker deadline/overload response, not proof that OAuth credentials expired. The observed error envelope declares retryable=true and operation_started=false. The current server source sets HTTP Retry-After: 2, bounds the auth pool to four workers and gives individual auth lookups a ten-second deadline; those implementation settings are not independently measured live worker metrics. The code identifies that class of failure, not the live cause of any particular incident; worker metrics and the original server trace are needed to distinguish load from a slow token/database lookup.

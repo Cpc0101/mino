@@ -1,4 +1,4 @@
-# Testing parts and single-run full-scope delivery
+# Testing parts and admitted full-scope lineage
 
 Explicit testing only. New full/traversal/multi-environment tasks use this contract when actual MCP supports agent_workflow_execution and init.testing_plan. Missing support is a capability gap, not claimed full-run admission/automatic continuation. This document does not authorize installs/updates/persistent routing changes.
 
@@ -10,7 +10,7 @@ NEW plans lock a successful full-source receipt and expected_units through agent
 
 scopes classify each original case per app/platform/environment/surface/build: applicable/blocked/not_applicable/excluded/unknown. Outside-scope items require reason/reference; missing accounts/samples are blocked, not not_applicable. target_matrix.case_ids equals selection intersected with applicable/blocked IDs.
 
-Each target has at most one case_suite containing ALL applicable original IDs in one formal run. Splitting suite parts/runs and stitching partial PASS is forbidden; data_sweep does not fill missing suite cases. Traversal-only plans do not claim requirement full PASS. Parts freeze full script_commit/dataset_ref/rows/inputs, priority/depends_on/case_wall_budget_sec/optional max_full_runs/preparation_requirements. Dependencies first, then user priority; strict ordering is explicit, priority permits independent work. Never change expectations.
+Each target has at most one case_suite containing ALL applicable original IDs. Its baseline is one formal full-manifest run; an explicitly admitted incremental retest may replace only selected complete case/input groups in that settled lineage. Arbitrary partial runs cannot be stitched into PASS; data_sweep does not fill missing suite cases. Traversal-only plans do not claim requirement full PASS. Parts freeze full script_commit/dataset_ref/rows/inputs, priority/depends_on/case_wall_budget_sec/optional max_full_runs/preparation_requirements. Dependencies first, then user priority; strict ordering is explicit, priority permits independent work. Never change expectations.
 
 Freeze product list/filter/time and image content hashes, not filenames. Each product×image row has independent ID/input/failure, not one loop swallowing failures. Limit 100 rows/case and 10000 plan combinations; larger scope is explicitly batched/disclosed, not truncated. New products use explicit incremental scope.
 
@@ -22,9 +22,9 @@ mino-scout reuse-plan <workspace> --env <env> --requirement <REQ> --scope enviro
 
 source.expected_units remains global; selected/cases is the environment subset. Unsupported environment scope is a reported gap, not smoke-as-full fallback. Targets without executable cases retain scope classifications without dispatch.
 
-Read complete recovery.next_actions run recipes. For response_complete=false paginate recovery_actions; export oversized items. Verify plan_hash before dispatch, not first-20-row previews. Use real device/plan_part_id/full case_matrix/SHA/environment/build. A full part belongs to one formal run_id (multiple workers permitted); partial multiple-run results cannot be merged green. Different environments use separate runs reported explicitly.
+Read complete recovery.next_actions run recipes. For response_complete=false paginate recovery_actions; export oversized items. Verify plan_hash before dispatch, not first-20-row previews. Use real device/plan_part_id/full case_matrix/SHA/environment/build. `base_full_run_id`, `run_id` and `aggregation_mode` identify the baseline and current explicitly admitted lineage. Different environments use separate runs reported explicitly. `single_run_suite_targets_complete` is a retained compatibility field for manifest completeness, not proof that every current receipt came from one run.
 
-Debug/partial formal work is preparation/diagnosis only. Authorized script repair uses action=revise_script with new SHA/evidence, new plan generation, then full rerun; old full PASS does not carry. Changed acceptance/data/environment policy uses supported source/plan revision or explicitly requested migration, not locator-repair camouflage. Keep receipts/history; max_full_runs limits reruns; unknown writes reconcile originals.
+Debug and unmarked partial formal work are diagnosis only. Explicit subset recipes carry `rerun_request_id` and `rerun_base_run_id`; preserve every selected case's frozen inputs and all unselected admitted receipts. They consume the same max_full_runs budget and cannot bypass pending/unknown writes, shared preparation or dependencies. A new full run supersedes the old lineage. Authorized script repair uses action=revise_script with new SHA/evidence, new plan generation, then full rerun; old full PASS does not carry across a revision. Changed acceptance/data/environment policy uses supported source/plan revision or explicitly requested migration, not locator-repair camouflage.
 
 ## User messages and recovery
 
@@ -47,3 +47,5 @@ action=diagnosis separates observed facts/hypotheses, original failure evidence/
 For supported new-plan presentation, Workbench shows per-case details; chat reports meaningful changes/batch summaries/questions/entry, plus any specifically requested detail and required immediate formal receipts. Do not suppress required case_receipts because a board exists. action=notify only uses actual authorized bound IM destinations, ownership/disclosure/durable deduplication. Sent notifications are not test completion; missing config is not notification success.
 
 coverage.testing_closed means all agreed plan targets fully judged. all_verified is full plan PASS; requirement_all_verified additionally requires no source exclusions/not-applicable cases/nonfull smoke scope. cumulative_all_verified is history, not this run. Report per-part expected/executed/fully judged/pass/fail/blocked/remaining/run_id. Only testing_closed permits final=true; gaps stay final=false while independent work continues.
+
+For subset/resume, preview completeness, stalled verdict clocks and native write/readback identity, read [execution recovery](guide-agent-write-recovery.md). A sealed BLOCKED is a real formal decision, not full assertion judgment. Preserve truthful FAIL/BLOCKED in phase reports; do not demand all PASS to report findings.

@@ -45,6 +45,14 @@ Ordinary errors allow repair/next fragment. Unknown writes permit evidence reads
 
 Formal runs close/reconcile debug, check/commit full dependencies/fixed SHA, and start reproducible independent state. No debug variables/browser context/partial conclusions transfer.
 
+## Explicit auxiliary probes
+
+For source-less evidence collection, put a module outside `tests/` (for example `probes/surface.py`) with the literal `RUN_PURPOSE = "probe"` and a valid MODEL_POLICY. It may record bounded observations without case assertions. `script_path` still passes static safety admission; do not replace a rejected formal script with inline code to claim case completion. A probe under `tests/` or a known assertion-free business `run(case)` is rejected.
+
+Debug returns `execution_kind=debug`, `result_semantics=auxiliary_probe|case_debug_only`, `formal_case_verdict=null` and separate execution_signals. A completed probe/available note/source-bound debug assertion contributes no formal verdict or native writeback. Only a fixed-revision formal run with complete original mapping and assertion evidence proves a business conclusion.
+
+`debug_case_wait.wait_timeout_sec` is 0–30, separate from command timeout_sec 1–3600. Keep the returned version and original request. Discover one schema and reuse its schema_hash; parameter failures include legal boundaries and operation_executed=false, not product FAIL. Do not guess list/search/reset methods after an error. Multi-account slot/OTP rules: [sessions and authentication](session-authentication.md).
+
 ## Checkpoints and formal linkage
 
 checkpoint(script_path,stage=draft|implemented|path_validated) captures source. Implemented requires static check; path_validated requires same-version/path successful evidence_request_id/assertions. Abort-only gap files are not complete. New edits require new checks.

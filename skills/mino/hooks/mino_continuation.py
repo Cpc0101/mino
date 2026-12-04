@@ -455,18 +455,29 @@ def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
     valid = sorted(key for key, receipt in completed.items()
                    if isinstance(receipt, dict) and receipt.get("fingerprint") == fingerprint)
     schemas = cached_schemas(completed, valid)
+    old_phase = ledger.get('current_phase', '')
+    work_stage = (ledger.get('agent_work') or {}).get('stage', '')
+    mismatch = marker.get('profile') == 'execute-only' and (old_phase in {'authoring', 'analysis', 'case_design'} or work_stage in {'authoring', 'debug'})
+    checkpoint = {key: ledger[key] for key in (
+        "current_phase", "next_action", "next_units", "execution_query", "execution_task_id",
+        "execution_client_request_id", "waiting_task_id", "waiting_version",
+        "unknown_writes", "unresolved_writes", "agent_work", "last_agent_observation",
+        "agent_dispatches", "agent_dispatch_capacity_exhausted", "startup_pending", "startup_phase",
+        "startup_task_id", "startup_blocker", "startup_previous_recovery", "last_success", "rate_limit",
+        "business_progress", "last_business_progress_at",
+    ) if key in ledger}
+    if mismatch:
+        checkpoint['current_phase'] = 'binding_recovery'
+        checkpoint['next_action'] = ledger.get('next_action') if ledger.get('recovery_action') else 'verify_original_execution_binding'
     return {
         "active": True, "session_id": session_id, "workflow_id": marker.get("workflow_id", ""),
         "agent_task_id": marker.get("agent_task_id", ""), "profile": marker.get("profile", ""),
         "agent_preferences": ledger.get("agent_preferences", {}),
-        "checkpoint": {key: ledger[key] for key in (
-            "current_phase", "next_action", "next_units", "execution_query", "execution_task_id",
-            "execution_client_request_id", "waiting_task_id", "waiting_version",
-            "unknown_writes", "unresolved_writes", "agent_work", "last_agent_observation",
-            "agent_dispatches", "agent_dispatch_capacity_exhausted",
-            "startup_pending", "startup_phase", "startup_task_id", "startup_blocker",
-            "startup_previous_recovery", "last_success", "rate_limit",
-        ) if key in ledger},
+        "checkpoint": checkpoint,
+        "mode_alignment": {'aligned': not mismatch, 'profile': marker.get('profile', ''),
+                           'recorded_phase': old_phase, 'effective_phase': checkpoint.get('current_phase', ''),
+                           'authoring_requires_audited_mode_change': marker.get('profile') == 'execute-only',
+                           'preserve_original_binding': True},
         "completed_discovery": valid[:256],
         "schema_cache": schemas,
         "next_tool": next_tool_hint(ledger),
@@ -817,11 +828,44 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
     write_ledger(session_id, ledger)
 
 
+def observe_business_progress(ledger: dict, progress: dict) -> None:
+    if (not isinstance(progress, dict) or progress.get('authority') != 'original_admitted_formal_receipts'
+            or not isinstance(progress.get('decision_fingerprint'), str)
+            or type(progress.get('formal_case_verdicts')) is not int):
+        return
+    now = time.time()
+    previous = ledger.get('business_progress', {})
+    changed = (progress['formal_case_verdicts'] > 0 and
+               progress['decision_fingerprint'] != previous.get('decision_fingerprint') and
+               (progress['formal_case_verdicts'] >= previous.get('formal_case_verdicts', 0)
+                or bool(progress.get('last_decision_at') and
+                        progress['last_decision_at'] > previous.get('last_decision_at', ''))))
+    ledger.setdefault('business_observed_since', ledger.get('first_dispatch_at') or ledger.get('budget_started_at') or now)
+    if changed:
+        ledger['last_business_progress_at'] = now
+        ledger['business_progress_tool_watermark'] = ledger.get('tool_calls', 0)
+    ledger['business_progress'] = {k: progress[k] for k in (
+        'authority', 'formal_case_verdicts', 'assertions_judged_cases', 'judgment_fingerprint',
+        'decision_fingerprint', 'source_writeback_verified', 'dispatch_accepted', 'all_targets_decided',
+        'last_decision_at') if k in progress}
+
+
 def agent_watchdog_note(ledger: dict) -> str:
     start = ledger.get("budget_started_at")
     if type(start) not in (int, float):
         return ""
     now = time.time()
+    business = ledger.get('business_progress')
+    if isinstance(business, dict) and not business.get('all_targets_decided'):
+        last_verdict = ledger.get('last_business_progress_at', ledger.get('business_observed_since', start))
+        if (now - last_verdict >= NO_PROGRESS_SECONDS and
+                ledger.get('tool_calls', 0) > ledger.get('business_progress_tool_watermark', 0)):
+            return ('[Mino verdict stalled] Tool activity without a new admitted formal case verdict for 5 minutes. '
+                    'Show the current case, original attempt/request, evidence and exact dependency; '
+                    'judge and persist each completed case, ask a bounded business question for missing facts, '
+                    'continue independent cases. Debug/heartbeat/schema/shell output are not formal progress. '
+                    'Do not replay unknown writes, release resources, invent PASS, or retry indefinitely. '
+                    'formal_case_verdicts=' + str(business.get('formal_case_verdicts')))
     waiting = ledger.get("waiting_for_task") is True or any(
         row.get("state") == "waiting" for row in ledger.get("agent_dispatches", []))
     last = ledger.get("last_agent_progress_at", start)
@@ -1239,6 +1283,8 @@ def record_execution_view(session_id: str, query: dict, view: dict) -> None:
     if (not marker_active(session_id) or ledger.get("awaiting_classification")
             or not marker.get("workflow_id") or marker["workflow_id"] != view["workflow_id"]):
         return
+    observe_business_progress(ledger, view.get('business_progress'))
+    write_ledger(session_id, ledger)
     action = view["next_action"]
     execution_state = view.get("execution_state", ledger.get("execution_state"))
     execution_state = execution_state if isinstance(execution_state, dict) else {}
@@ -1294,6 +1340,7 @@ def record_execution_view(session_id: str, query: dict, view: dict) -> None:
             and isinstance(rerun_request, str) and rerun_request):
         args.update(rerun_case_ids=list(rerun_ids), rerun_request_id=rerun_request)
     envelope = {"workflow_id": view["workflow_id"], "state_token": token,
+        "current_phase": 'binding_recovery' if recovery else 'execution',
         "required": (pending and not delivered_query) or bool(recovery), "blocked": action.get("action") == "blocked" and not recovery,
         "paused": False, "terminal": False, "recovery_action": recovery, "external_blocked": external,
         "report_pending": action.get("action") == "report" and not delivered_query, "query_complete": action.get("action") == "report",
@@ -1345,6 +1392,7 @@ def normalize_envelope(raw: Any) -> dict | None:
         "blocked": blocked,
         "reason": str(raw.get("reason") or "")[:500],
         "delivery_status": str(raw.get("delivery_status") or "")[:40],
+        "business_progress": raw.get('business_progress') or (raw.get('coverage') or {}).get('business_progress'),
         **{k: raw[k] for k in ("unresolved_writes", "unknown_writes") if k in raw},
     }
 
@@ -1367,6 +1415,8 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
     if (ledger.get("report_pending") and "report_pending" not in envelope
             and not (envelope["terminal"] or envelope["paused"] or envelope["blocked"])):
         envelope["required"] = True
+    progress = envelope.pop('business_progress', None)
+    observe_business_progress(ledger, progress)
     ledger.update(envelope)
     ledger["checkpoint_pending"] = False
     ledger["awaiting_classification"] = not active

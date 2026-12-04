@@ -8,6 +8,7 @@ Same chat/workspace/Web sn/email is not same session. Keep business agent_task_i
 
 - For same-task debug continuation, query ORIGINAL session and command status; ready with matching workspace/environment favors reuse. Ready/idle is no active fragment, not closed/released.
 - Same run/slot lease reuse follows actual server contract; another run's mutex is not “my own account.” Requested account_id differing from returned identity stops, no old-slot account/slot switch bypass.
+- Named slots persist across fragments of the same debug session. Use `case.nexus.account(account_id=<verified-id>, slot="free")` and a different named slot for another identity; reusing the same slot/account is idempotent. account_slot_already_bound returns redacted holder/slot/scope, retryable=false and recovery guidance. Reset does not release leases; do not auto-release another slot/run. A new login/context still needs fresh identity evidence.
 - Read redacted holder/request run/session/slot/resources; legacy missing fields use original task/lease queries, never guessed holder. Unknown writes reconcile original attempt/object.
 - New sessions require an explicit choice about retaining/closing old resources. debug_case_close plus original stop/Nexus release receipts verifies closure. Request/cancel/fragment terminal/TTL/disconnect is not release. No force lease/node restart/isolation bypass.
 - Independent-account parallel business work must explicitly match run/slot/account/purpose, not hide prerequisite gaps by switching accounts. Reused data needs current-context auth verification.
@@ -56,6 +57,7 @@ Supported nodes prepare request=scout.otp_request(account) BEFORE issuance, esta
 - Separate preparation/connect/search/read/match/complete/fail/cancel; total duration is not all delivery delay. Once original OTP passed, stop mail investigation and check login/business/onboarding.
 - Timeout/cancel first verifies original stop/write state. New retry/issuance needs new facts/explicit basis/budget and preserved old failure; no request-ID bypass.
 - Report only redacted request reference/phase/time/count/reason/evidence. No OTP/password/token/cookie/full email. Button success is not issuance, OTP success is not authentication.
+- `plugin_status` reports real per-node capability schemas/permissions. Gmail currently implements only `plugin.gmail.fetch_otp`; list/search/read_message and mail-content assertions are unsupported. Subject/from filters select an OTP candidate, not evidence that an award mail's sender/body met its case expectation. Unknown parameters are rejected before IO, not silently applied. Missing mail-observation capability is a scoped evidence gap, not product FAIL.
 
 ## Tabs are not account isolation
 

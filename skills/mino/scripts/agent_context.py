@@ -45,7 +45,7 @@ def checkpoint(base: Path, session_id: str, data: dict) -> dict:
     for key in ("workflow_id", "case_id", "stage", "next_action", "facts_hash"):
         if not isinstance(data.get(key), str) or not data[key].strip() or len(data[key]) > 512:
             raise ValueError(f"Missing/invalid {key}")
-    if data["stage"] not in {"authoring", "debug", "waiting", "review", "blocked"}:
+    if data["stage"] not in {"authoring", "debug", "execution", "binding_recovery", "waiting", "review", "blocked"}:
         raise ValueError("Invalid checkpoint stage")
     refs = data.get("evidence_refs")
     if not isinstance(refs, list) or not 1 <= len(refs) <= 20 or any(
@@ -53,7 +53,7 @@ def checkpoint(base: Path, session_id: str, data: dict) -> dict:
     ):
         raise ValueError("Concrete evidence references required")
     counts = data.get("counts", {})
-    if not isinstance(counts, dict) or set(counts) - {"authored", "debugged", "formally_judged"} or any(
+    if not isinstance(counts, dict) or set(counts) - {"authored", "debugged", "formally_judged", "dispatch_accepted", "debug_completed", "evidence_available", "assertions_judged", "formal_case_verdicts", "source_writeback_verified"} or any(
         type(value) is not int or value < 0 for value in counts.values()
     ):
         raise ValueError("Invalid counts")
@@ -71,6 +71,8 @@ def checkpoint(base: Path, session_id: str, data: dict) -> dict:
         context = state.compact_agent_context(session_id, base)
         if not context["active"] or context["workflow_id"] != data["workflow_id"]:
             raise ValueError("Checkpoint does not match an active, explicitly bound workflow")
+        if context.get('profile') == 'execute-only' and data['stage'] in {'authoring', 'debug'}:
+            raise ValueError('execute-only requires execution/binding_recovery; audited same-scope mode change is required before authoring/debug')
         path = base / "mino-test-runs" / (state.session_key(session_id) + ".json")
         ledger = state.read_json(path)
         previous = ledger.get("agent_work", {})
