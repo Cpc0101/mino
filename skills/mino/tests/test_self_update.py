@@ -75,7 +75,7 @@ class SelfUpdateTests(unittest.TestCase):
         missing={'id':'scout','kind':'install_scout','command':None}
         data=policy.authorize({**self.snapshot,'consent_actions':[*self.snapshot['consent_actions'],extra,missing]},self.approved)
         self.assertEqual(len(data['automatic_actions']),2)
-        self.assertEqual(data['consent_actions'],[extra,missing])
+        self.assertEqual(data['consent_actions'],[{**a, 'requires_user_confirmation': True} for a in [extra,missing]])
         self.assertTrue(all(not a['requires_user_confirmation'] for a in data['automatic_actions']))
 
     def test_only_existing_outdated_hooks_are_approved(self):
@@ -84,6 +84,45 @@ class SelfUpdateTests(unittest.TestCase):
             actions=checks._build_consent_actions([],{'state':'current'},{'state':'current'},guard)
             result=policy.authorize({**self.snapshot,'codex_guard':guard,'consent_actions':actions},self.approved)
             self.assertEqual(bool(result['automatic_actions']),state=='outdated')
+
+    def test_authorization_is_idempotent_and_revocation_rechecks_actions(self):
+        first = policy.authorize(self.snapshot, self.approved)
+        self.assertEqual(policy.authorize(first, self.approved), first)
+        revoked = policy.authorize(first, {'enabled': False})
+        self.assertFalse(revoked['automatic_actions'])
+        self.assertTrue(revoked['consent_required'])
+        self.assertTrue(all(a['requires_user_confirmation'] and 'authorization' not in a
+                            for a in revoked['consent_actions']))
+
+    def test_fresh_cli_preflight_preserves_and_executes_authorized_hooks(self):
+        guard = {**self.final['codex_guard'], 'state': 'outdated'}
+        routing = {**self.final['routing_policy'], 'state': 'outdated'}
+        fresh = {**self.final, 'codex_guard': guard, 'routing_policy': routing,
+                 'consent_actions': checks._build_consent_actions([], {'state': 'current'}, routing, guard)}
+        fresh = policy.authorize(fresh, self.approved)
+        calls = []
+        def command(args, timeout=180):
+            calls.append(args)
+            if 'check_updates.py' in args[1]:
+                return fresh if len(calls) == 1 else policy.authorize(self.final, self.approved)
+            return {'state': 'current', 'requires_new_session': True}
+        with patch.object(updater.install_skills, '_clone_repository', return_value=self.source), \
+             patch.object(updater, 'command_json', side_effect=command):
+            result = updater.run_maintenance(self.snapshot, self.approved, self.receipt)
+        self.assertEqual([Path(c[1]).name for c in calls], [
+            'check_updates.py', 'install_routing_policy.py', 'install_codex_guard.py', 'check_updates.py'])
+        self.assertEqual(result['state'], 'current')
+        self.assertEqual([a['id'] for a in result['actions'][-2:]], ['routing_policy', 'codex_guard'])
+
+    def test_final_checks_keep_unexecuted_authorized_actions_visible(self):
+        original = updater.scout_handoff(self.scout_action(), {'scout_id': 'abc123'})
+        policy.atomic_write(self.receipt, {'scout_operation': original})
+        snapshot = policy.authorize(self.scout_snapshot(), self.approved)
+        with patch.object(updater, 'command_json') as command:
+            result = updater.run_maintenance(snapshot, self.approved, self.receipt)
+        command.assert_not_called()
+        self.assertEqual(len(result['checks']['automatic_actions']), 1)
+        self.assertEqual(result['next_tool']['name'], 'scout_update_status')
 
     def test_invalid_policy_fails_closed(self):
         path=self.base/'invalid.json';path.write_text('{"enabled":true}')

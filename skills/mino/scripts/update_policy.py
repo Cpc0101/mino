@@ -84,8 +84,10 @@ def enable_policy(checks: dict, components: set[str], path: Path | None = None) 
 def authorize(checks: dict, policy: dict | None = None) -> dict:
     policy = read_policy() if policy is None else policy
     automatic, pending = [], []
-    for original in checks.get('consent_actions', []):
+    for original in [*checks.get('consent_actions', []), *checks.get('automatic_actions', [])]:
         action = dict(original)
+        action['requires_user_confirmation'] = True
+        action.pop('authorization', None)
         kind = action.get('kind')
         allowed = False
         if policy.get('enabled') is True:
