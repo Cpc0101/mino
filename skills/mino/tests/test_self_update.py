@@ -124,6 +124,69 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertEqual(len(result['checks']['automatic_actions']), 1)
         self.assertEqual(result['next_tool']['name'], 'scout_update_status')
 
+    def test_confirmed_expired_build_does_not_fence_new_authorized_release(self):
+        original = updater.scout_handoff(self.scout_action(), {'scout_id': 'abc123'})
+        observed = {'node_id': 'abc123', 'operation_id': original['operation_id'],
+                    'state': 'expired', 'params': {k: original[k] for k in ('build_id', 'release_tag')},
+                    'result': {'reason': 'idle timeout; not dispatched'}}
+        policy.atomic_write(self.receipt, {'scout_operation': original})
+        updater.record_scout(self.receipt, observed)
+        snapshot = self.scout_snapshot()
+        action = snapshot['consent_actions'][0]
+        action.update(operation_id='new-operation', build_id='0.1.193-fixed', release_tag='v0.1.193')
+        with patch.object(updater, 'command_json', return_value={'running': True, 'scout_id': 'abc123'}):
+            result = updater.run_maintenance(snapshot, self.approved, self.receipt)
+        self.assertEqual(result['next_tool']['name'], 'scout_update')
+        self.assertEqual(result['scout_operation']['operation_id'], 'new-operation')
+        self.assertEqual(result['scout_operation_history'][0]['confirmed_receipt'], observed)
+
+    def test_expired_replacement_requires_confirmed_identity_and_new_authorized_build(self):
+        for scenario in ('unconfirmed', 'wrong_node', 'wrong_operation', 'wrong_build',
+                         'wrong_release', 'bad_receipt', 'bad_params', 'same_build',
+                         'same_operation', 'waiting', 'unauthorized'):
+            with self.subTest(scenario=scenario):
+                original = updater.scout_handoff(self.scout_action(), {'scout_id': 'abc123'})
+                original['state'] = 'expired'
+                observed = {'node_id': original['node_id'], 'operation_id': original['operation_id'],
+                            'state': 'expired', 'params': {k: original[k] for k in ('build_id', 'release_tag')}}
+                original['confirmed_receipt'] = observed
+                snapshot = self.scout_snapshot()
+                action = snapshot['consent_actions'][0]
+                action.update(operation_id='new-operation', build_id='0.1.193-fixed', release_tag='v0.1.193')
+                if scenario == 'unconfirmed':
+                    original.pop('confirmed_receipt')
+                elif scenario.startswith('wrong_'):
+                    key = {'wrong_node': 'node_id', 'wrong_operation': 'operation_id',
+                           'wrong_build': 'build_id', 'wrong_release': 'release_tag'}[scenario]
+                    (observed['params'] if key in ('build_id', 'release_tag') else observed)[key] = 'wrong'
+                elif scenario == 'bad_receipt':
+                    original['confirmed_receipt'] = 'expired'
+                elif scenario == 'bad_params':
+                    observed['params'] = 'invalid'
+                elif scenario == 'same_build':
+                    action['build_id'] = original['build_id']
+                elif scenario == 'same_operation':
+                    action['operation_id'] = original['operation_id']
+                elif scenario == 'waiting':
+                    original['state'] = observed['state'] = 'waiting_idle'
+                policy.atomic_write(self.receipt, {'scout_operation': original})
+                approved = {'enabled': False} if scenario == 'unauthorized' else self.approved
+                with patch.object(updater, 'command_json') as command:
+                    result = updater.run_maintenance(snapshot, approved, self.receipt)
+                command.assert_not_called()
+                self.assertEqual(result['next_tool']['name'], 'scout_update_status')
+                self.assertEqual(result['scout_operation'], original)
+                self.assertNotIn('scout_operation_history', result)
+
+    def test_scout_history_survives_subsequent_maintenance(self):
+        original = updater.scout_handoff(self.scout_action(), {'scout_id': 'abc123'})
+        history = [{'operation_id': 'expired-original', 'state': 'expired'}]
+        policy.atomic_write(self.receipt, {'scout_operation': original, 'scout_operation_history': history})
+        with patch.object(updater, 'command_json') as command:
+            result = updater.run_maintenance(self.scout_snapshot(), self.approved, self.receipt)
+        command.assert_not_called()
+        self.assertEqual(result['scout_operation_history'], history)
+
     def test_invalid_policy_fails_closed(self):
         path=self.base/'invalid.json';path.write_text('{"enabled":true}')
         self.assertFalse(policy.read_policy(path)['enabled'])

@@ -97,7 +97,8 @@ def record_scout(receipt_path: Path, observed: dict) -> dict:
                 or result.get('running_version_verified') is not True):
             raise ValueError('Installed files or acceptance do not prove a running Scout update')
     receipt['scout_operation'] = {**original, 'state': state,
-                                  'running_version_verified': observed.get('running_version_verified') is True}
+                                  'running_version_verified': observed.get('running_version_verified') is True,
+                                  'confirmed_receipt': observed}
     receipt['updated_at'] = int(time.time())
     if state in TERMINAL:
         receipt.pop('next_tool', None)
@@ -137,6 +138,10 @@ def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_secon
             if not isinstance(old['scout_operation'], dict):
                 raise ValueError('Saved Scout maintenance state is invalid; preserve it for inspection')
             receipt['scout_operation'] = old['scout_operation']
+        if 'scout_operation_history' in old:
+            if not isinstance(old['scout_operation_history'], list):
+                raise ValueError('Saved Scout maintenance history is invalid; preserve it for inspection')
+            receipt['scout_operation_history'] = old['scout_operation_history']
     except FileNotFoundError:
         pass
     policy.atomic_write(receipt_path, receipt)
@@ -187,6 +192,21 @@ def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_secon
 
     previous = receipt.get('scout_operation')
     scout = next((a for a in actions if a['kind'] == 'update_scout'), None)
+    confirmed = (previous or {}).get('confirmed_receipt')
+    confirmed = confirmed if isinstance(confirmed, dict) else {}
+    params = confirmed.get('params')
+    params = params if isinstance(params, dict) else {}
+    if (previous and previous.get('state') == 'expired' and confirmed.get('state') == 'expired'
+            and confirmed.get('operation_id') == previous.get('operation_id')
+            and confirmed.get('node_id') == previous.get('node_id')
+            and all(params.get(key) == previous.get(key) for key in ('build_id', 'release_tag'))
+            and scout and scout.get('operation_id') != previous.get('operation_id')
+            and scout.get('build_id') != previous.get('build_id')):
+        # Expiration is a confirmed pre-dispatch terminal state, not an unknown write.
+        receipt.setdefault('scout_operation_history', []).append(previous)
+        receipt.pop('scout_operation', None)
+        receipt.pop('next_tool', None)
+        previous = None
     if previous and previous.get('state') != 'succeeded':
         if previous.get('transport') == 'cli':
             try:
