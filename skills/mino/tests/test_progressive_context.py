@@ -47,6 +47,29 @@ class ProgressiveContextTests(unittest.TestCase):
                       tool_response={'isError': False, 'content': [{'type': 'text',
                           'text': json.dumps({'ok': True, 'data': view})}]})
 
+    def test_unblocked_same_token_clears_handoff_but_preserves_unknown_dispatch(self):
+        envelope = {'workflow_id': 'wf', 'state_token': 'stable', 'required': True,
+                    'blocked': True, 'next_action': 'run_formal', 'terminal': False}
+        def observe():
+            return self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__agent_workflow_get',
+                                 tool_response={'continuation': envelope})
+        observe()
+        ledger = self.ledger()
+        unknown = [{'tool': 'mcp__mino__debug_case_execute', 'state': 'unknown',
+                    'request': {'session_id': 'original', 'client_request_id': 'fixed'}}]
+        ledger['stop_checkpoint'] = {'status': 'confirmed'}
+        ledger['agent_dispatches'] = unknown
+        self.ledger_path.write_text(json.dumps(ledger))
+        observe()
+        self.assertIn('stop_checkpoint', self.ledger())
+        envelope['blocked'] = False
+        observe()
+        self.assertNotIn('stop_checkpoint', self.ledger())
+        self.assertFalse(self.ledger()['external_blocked'])
+        self.assertEqual(self.ledger()['agent_dispatches'], unknown)
+        result = self.run_hook('mino_pre_tool_use.py', tool_name='mcp__mino__case_run', tool_input={})
+        self.assertIn('fixed', result['hookSpecificOutput']['permissionDecisionReason'])
+
     def test_rerun_checkpoint_preserves_paired_query_and_review_continues(self):
         for action in ('run_full_manifest', 'wait_formal', 'review_formal'):
             with self.subTest(action=action):
@@ -437,6 +460,25 @@ class ProgressiveContextTests(unittest.TestCase):
             self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__task_wait',
                           tool_input={**args, 'timeout_sec': 0}, tool_response=view)
         self.assertIn('still pending', self.run_hook('mino_stop_continue.py')['reason'])
+
+    def test_durable_device_queue_allows_handoff_without_forcing_poll(self):
+        self.execution()
+        args = {'task_id': 'task'}
+        view = {'task_id': 'task', 'version': 'queued-v1', 'status': 'running', 'execution_pending': True,
+                'resource_wait_only': True,
+                'waiting_resources': [{'sns': ['A'], 'reason_code': 'resource_busy'}]}
+        first = self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__task_snapshot',
+                              tool_input=args, tool_response=view)
+        self.assertIn('do not repeatedly poll', first['hookSpecificOutput']['additionalContext'])
+        self.assertEqual(self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__task_snapshot',
+                                       tool_input=args, tool_response=view), {})
+        reason = self.run_hook('mino_stop_continue.py')['reason']
+        self.assertIn('durably queued the original task task', reason)
+        self.assertIn('mino_checkpoint', reason)
+        self.run_hook('mino_post_tool_use.py', tool_name='mcp__mino__task_snapshot', tool_input=args,
+                      tool_response={**view, 'version': 'running-v2', 'resource_wait_only': False, 'waiting_resources': []})
+        self.assertNotIn('resource_wait', self.ledger())
+        self.assertNotIn('durably queued', self.run_hook('mino_stop_continue.py')['reason'])
 
     def recovery_preview(self, reason='script_binding_missing', action='inspect_existing_repo', **extra):
         query = {'workflow_id': 'wf', 'section': 'execution', 'case_order': 'source_desc'}

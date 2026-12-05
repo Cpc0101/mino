@@ -24,6 +24,7 @@ def main() -> int:
 
 def handle(payload: dict, session_id: str) -> int:
     payload = state.effective_tool(payload)
+    previous_wait = state.read_ledger(session_id).get("resource_wait")
     state.record_discovery(payload)
     state.record_rate_limit(session_id, payload)
     state.record_success(session_id, payload)
@@ -53,6 +54,18 @@ def handle(payload: dict, session_id: str) -> int:
             waited = (tool_name == "mcp__mino__task_wait" and type(timeout) in (int, float)
                       and timeout >= 5 and tool_input.get("after_version") == view["version"])
             state.record_task_view(session_id, view, waited=waited)
+
+    if tool_name in {"mcp__mino__case_run", "mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__task_get"}:
+        resource_wait = state.read_ledger(session_id).get("resource_wait")
+        if resource_wait and resource_wait != previous_wait:
+            handoff = ("The original Scout record store must be verified; do not release or replay."
+                       if resource_wait.get("recovery_required")
+                       else "Nexus dispatches it after release, even if you leave this turn.")
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                "additionalContext": "[Mino durable queue] Keep task_id=" + resource_wait["task_id"]
+                + ". " + handoff + " "
+                "Report the existing non-final waiting receipt; do not repeatedly poll or submit again."}},
+                ensure_ascii=False))
 
     if (tool_name == "mcp__mino__agent_workflow_get" and isinstance(tool_input, dict)
             and tool_input.get("section") in {"execution", "work_package"}):

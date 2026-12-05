@@ -76,6 +76,91 @@ class CodexGuardTests(unittest.TestCase):
         path = Path(self.temp.name) / "codex" / "hooks" / "mino-test-runs" / f"{key}.json"
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def test_blocked_recovery_is_bound_and_does_not_open_business_dispatch(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation(blocked=True))
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing",
+                          workflow_id="wf-1", task_id="task-1")
+        controls = {
+            "agent_workflow_answer": {"workflow_id": "wf-1", "attempt_id": "attempt-1", "answer": "human reply"},
+            "debug_case_close": {"session_id": "original-debug"},
+            "scout_update": {"node_id": "node-1", "operation_id": "op-1", "release_tag": "v1", "build_id": "fixed-1"},
+        }
+        for name, args in controls.items():
+            for owner, allowed in (("task-1", True), ("other-task", False), ("", False)):
+                result = self.run_hook("mino_pre_tool_use.py", {
+                    "session_id": "fixture-qa", "tool_name": "mcp__mino__" + name,
+                    "tool_input": dict(args, agent_task_id=owner)})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('"deny"' not in result.stdout, allowed, (name, result.stdout))
+        for name, args in (
+            ("agent_workflow_answer", dict(controls["agent_workflow_answer"], workflow_id="other")),
+            ("agent_workflow_answer", dict(controls["agent_workflow_answer"], answer="")),
+            ("debug_case_close", {"session_id": "original-debug", "review_unknown": True}),
+            ("scout_update", dict(controls["scout_update"], action="rollback")),
+            ("case_run", {}), ("debug_case_execute", {}), ("agent_workflow_resolve", {})):
+            result = self.run_hook("mino_pre_tool_use.py", {
+                "session_id": "fixture-qa", "tool_name": "mcp__mino__" + name,
+                "tool_input": dict(args, agent_task_id="task-1")})
+            self.assertIn('"deny"', result.stdout, (name, result.stderr))
+
+    def test_recovery_gateway_preserves_cooldown_and_unknown_receipts(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation(blocked=True))
+        guard.set_session(self.hooks, "fixture-qa", True, profile="testing",
+                          workflow_id="wf-1", task_id="task-1")
+        path = self.hooks.parent / "hooks" / "mino-test-runs" / (hashlib.sha256(b"fixture-qa").hexdigest() + ".json")
+        ledger = self.ledger()
+        unknown = [{"tool": "mcp__mino__debug_case_execute", "state": "unknown",
+                    "request": {"session_id": "debug-1", "client_request_id": "original"}}]
+        ledger["agent_dispatches"] = unknown
+        path.write_text(json.dumps(ledger))
+        payload = {"session_id": "fixture-qa", "tool_name": "mcp__mino__tool_invoke",
+                   "tool_input": {"name": "agent_workflow_answer", "arguments": {
+                       "workflow_id": "wf-1", "attempt_id": "a1", "answer": "human reply",
+                       "agent_task_id": "task-1"}}}
+        result = self.run_hook("mino_pre_tool_use.py", payload)
+        self.assertNotIn('"deny"', result.stdout)
+        self.assertEqual(self.ledger()["agent_dispatches"], unknown)
+        denied = self.run_hook("mino_pre_tool_use.py", {
+            "session_id": "fixture-qa", "tool_name": "mcp__mino__case_run", "tool_input": {}})
+        self.assertIn("original", denied.stdout)
+        import time
+        ledger = self.ledger()
+        ledger["rate_limit"] = {"retry_at": time.time() + 60, "retry_after": 60}
+        path.write_text(json.dumps(ledger))
+        result = self.run_hook("mino_pre_tool_use.py", payload)
+        self.assertIn("rate-limit cooldown", result.stdout)
+        self.assertEqual(self.ledger()["agent_dispatches"], unknown)
+
+    def test_blocked_turn_can_recover_original_run_via_gateway(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation(blocked=True))
+        guard.set_session(self.hooks, "fixture-qa", True, profile="execute-only",
+                          workflow_id="wf-1", task_id="agent-task")
+        path = self.hooks.parent / "hooks" / "mino-test-runs" / (hashlib.sha256(b"fixture-qa").hexdigest() + ".json")
+        ledger = self.ledger()
+        ledger.update(execution_task_id="run-original", unresolved_writes=[{"task_id": "run-original"}])
+        ledger["agent_dispatches"] = [
+            {"tool": "mcp__mino__case_run", "state": "terminal", "workflow_id": "wf-1", "receipt": {"task_id": "run-receipt"}},
+            {"tool": "mcp__mino__case_run", "state": "waiting", "workflow_id": "wf-old", "receipt": {"task_id": "run-old"}},
+        ]
+        path.write_text(json.dumps(ledger))
+        for tool, field in (("task_resource_reconcile", "task_id"), ("task_write_safety_baseline", "task_id"),
+                            ("task_resource_recovery_observe", "run_id"), ("task_resource_recovery_commit", "run_id"),
+                            ("task_cancel", "task_id"), ("case_run", "task_id")):
+            for run in ("run-original", "run-receipt", "run-old", "agent-task", "different-run"):
+                allowed = tool != "case_run" and run in {"run-original", "run-receipt"}
+                args = {field: run}
+                if tool in {"task_resource_recovery_observe", "task_resource_recovery_commit"}:
+                    args["project_id"] = "project"
+                result = self.run_hook("mino_pre_tool_use.py", {
+                    "session_id": "fixture-qa", "tool_name": "mcp__mino__tool_invoke",
+                    "tool_input": {"name": tool, "arguments": args}})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('"deny"' not in result.stdout, allowed, (tool, run, result.stdout))
+        self.assertEqual(self.ledger()["unresolved_writes"], ledger["unresolved_writes"])
+
     def test_fresh_prompt_exposes_real_session_without_activating(self) -> None:
         guard._apply(self.hooks)
         result = self.prompt("Run the manual cases", session="real-client-session")

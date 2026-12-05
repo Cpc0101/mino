@@ -687,6 +687,22 @@ def dispatch_identities(args: dict) -> dict:
     return identities
 
 
+def observe_resource_wait(ledger: dict, receipt: dict) -> None:
+    task = receipt.get("task_id")
+    if not isinstance(task, str) or not task:
+        return
+    waits = receipt.get("waiting_resources")
+    if ((receipt.get("status") == "queued" or receipt.get("resource_wait_only") is True)
+            and receipt.get("execution_pending") is True
+            and isinstance(waits, list) and waits):
+        blocked = next((row["reason_code"] for row in waits if isinstance(row, dict)
+                        and row.get("reason_code") in ("record_store_changed", "scout_store_contract_unavailable",
+                                                       "record_store_rollback", "record_history_unconfirmed")), "")
+        ledger["resource_wait"] = {"task_id": task, **({"recovery_required": blocked} if blocked else {})}
+    elif ledger.get("resource_wait", {}).get("task_id") == task:
+        ledger.pop("resource_wait", None)
+
+
 @session_locked
 def record_dispatch_intent(session_id: str, payload: dict) -> None:
     """Persist a conservative unknown row before an execution write leaves the client.
@@ -719,7 +735,8 @@ def record_dispatch_intent(session_id: str, payload: dict) -> None:
             write_ledger(session_id, ledger)
             return
         dispatches.remove(terminal)
-    dispatches.append({"tool": name, "request": identities, "at": time.time(), "state": "unknown"})
+    dispatches.append({"tool": name, "request": identities, "at": time.time(), "state": "unknown",
+                       "workflow_id": read_json(marker_path(session_id)).get("workflow_id")})
     write_ledger(session_id, ledger)
 
 
@@ -761,7 +778,8 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
                     write_ledger(session_id, ledger)
                     return
                 dispatches.remove(terminal)
-            previous = {"tool": name, "request": identities, "at": time.time(), "state": "unknown"}
+            previous = {"tool": name, "request": identities, "at": time.time(), "state": "unknown",
+                        "workflow_id": read_json(marker_path(session_id)).get("workflow_id")}
             dispatches.append(previous)
         if receipt is not None and (any(
                 receipt.get(key) is not None and identities.get(key) is not None
@@ -779,6 +797,8 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
                     previous.setdefault("receipt", {})[key] = receipt[key]
             if type(receipt.get("execution_pending")) is bool:
                 previous["state"] = "waiting" if receipt["execution_pending"] else "terminal"
+            if name == "mcp__mino__case_run" and previous.get("workflow_id") == ledger.get("workflow_id"):
+                observe_resource_wait(ledger, receipt)
         # A failed transport does not prove that Scout rejected the write.
         # Keep an unresolved request unknown until its original receipt is read.
     elif name == "mcp__mino__task_admission" and receipt is not None:
@@ -792,11 +812,13 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
                     row["receipt"] = {"task_id": task, "client_request_id": request}
                     row["updated_at"] = time.time()
                     ledger.setdefault("first_dispatch_at", time.time())
-    elif name in {"mcp__mino__task_wait", "mcp__mino__task_snapshot"} and receipt is not None:
+    elif name in {"mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__task_get"} and receipt is not None:
         task = receipt.get("task_id")
         if task and task == args.get("task_id") and type(receipt.get("execution_pending")) is bool:
             for row in dispatches:
                 if row.get("receipt", {}).get("task_id") == task:
+                    if row.get("workflow_id") and row["workflow_id"] == ledger.get("workflow_id"):
+                        observe_resource_wait(ledger, receipt)
                     if row["state"] != "terminal":
                         row["state"] = "waiting" if receipt["execution_pending"] else "terminal"
                     if isinstance(receipt.get("version"), str) and len(receipt["version"]) <= 512:
@@ -922,6 +944,7 @@ def record_task_view(session_id: str, view: dict, *, waited: bool = False) -> No
         ledger["stagnant_continuations"] = 0
     ledger.update(waiting_task_id=view["task_id"], waiting_version=view["version"],
                   waiting_for_task=view["execution_pending"] is True)
+    observe_resource_wait(ledger, view)
     write_ledger(session_id, ledger)
 
 
@@ -1403,6 +1426,12 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
     ledger = read_ledger(session_id)
     token = envelope["state_token"]
     progressed = not ledger or ledger.get("state_token") != token
+    # Some servers retain the source token while a dependency is resolved.
+    # A bound authoritative unblock invalidates the old handoff, not write receipts.
+    resumed = (envelope.get("required") is True
+               and any(ledger.get(key) for key in ("blocked", "paused", "external_blocked"))
+               and not any(envelope.get(key) for key in
+                           ("blocked", "paused", "external_blocked", "terminal")))
     active = marker_active(session_id)
     marker = read_json(marker_path(session_id))
     binding = marker.get("workflow_id")
@@ -1423,8 +1452,8 @@ def update_from_response(session_id: str, envelope: dict) -> dict:
     ledger["session_id"] = session_id
     ledger["updated_at"] = time.time()
     ledger["continuations"] = int(ledger.get("continuations") or 0)
-    # An unchanged workflow response does not reset stagnation.
-    if progressed:
+    # Identical reads do not reset stagnation; an authoritative unblock does.
+    if progressed or resumed:
         ledger["stagnant_continuations"] = 0
         ledger.pop("stop_checkpoint", None)
     else:
@@ -1623,7 +1652,7 @@ def checkpoint_facts(ledger: dict, note: str) -> dict:
                 "agent_task_id", "startup_task_id", "startup_phase", "startup_workflow_id", "startup_pending", "startup_blocker", "current_phase", "next_action", "next_units", "reason",
                 "execution_query", "execution_task_id", "execution_client_request_id", "execution_revision", "execution_state",
                 "execution_required_action", "rerun_recovery_context", "client_request_id", "writeback_request_id",
-                "unresolved_writes", "unknown_writes", "active_attempts", "checkpoint_pending", "checkpoint_report")}}
+                "unresolved_writes", "unknown_writes", "active_attempts", "checkpoint_pending", "checkpoint_report", "resource_wait")}}
 
 
 def checkpoint_acknowledged(message: Any, checkpoint: dict) -> bool:
@@ -1715,6 +1744,16 @@ def stop_allowed(ledger: dict) -> tuple[bool, str]:
     if (ledger.get("paused") or ledger.get("blocked")
             or ledger.get("unresolved_writes") or ledger.get("external_blocked") or ledger.get("unknown_writes")):
         return True, "Mino execution paused or externally blocked; preserve original recovery IDs and deliver a factual non-final checkpoint."
+    queued_task = ledger.get("resource_wait", {}).get("task_id")
+    current_task = ledger.get("waiting_task_id") or ledger.get("execution_task_id")
+    if queued_task and (queued_task == current_task or not current_task):
+        if ledger["resource_wait"].get("recovery_required"):
+            return True, ("Nexus kept the original task " + queued_task
+                          + " isolated pending its original Scout record store. Report this non-final blocker; "
+                          "do not keep polling, release capacity from a mismatched store, or submit again.")
+        return True, ("Nexus durably queued the original task " + queued_task
+                      + "; report the waiting receipt without more polling or redispatch. "
+                      "Nexus resumes it when resources become available; this is not a completed test.")
     if ledger.get("query_delivery_confirmed"):
         return True, "Mino selected query report sealed; deliver its visible non-final checkpoint without closing or expanding the original workflow."
     if not ledger.get("required") and not ledger.get("report_pending"):

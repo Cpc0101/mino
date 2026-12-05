@@ -96,6 +96,59 @@ def execute_only_violation(payload: dict, state: dict) -> bool:
     return False
 
 
+RESOURCE_RECOVERY_TARGET = {
+    "mcp__mino__task_cancel": "task_id",
+    "mcp__mino__task_resource_reconcile": "task_id",
+    "mcp__mino__task_write_safety_baseline": "task_id",
+    "mcp__mino__task_resource_recovery_observe": "run_id",
+    "mcp__mino__task_resource_recovery_commit": "run_id",
+}
+
+
+def bound_recovery(payload: dict, ledger: dict) -> bool:
+    """Admit recovery controls without admitting business execution or verdict writes."""
+    args = payload.get("tool_input")
+    if not isinstance(args, dict):
+        return False
+    marker = continuation.read_json(continuation.marker_path(payload.get("session_id")))
+    if (ledger.get("awaiting_classification") or not ledger.get("workflow_id")
+            or marker.get("workflow_id") != ledger["workflow_id"]):
+        return False
+    name = payload.get("tool_name")
+    target_field = RESOURCE_RECOVERY_TARGET.get(name)
+    if target_field:
+        target = args.get(target_field)
+        if not isinstance(target, str) or not target.strip():
+            return False
+        if target in (ledger.get("execution_task_id"), ledger.get("waiting_task_id")):
+            return True
+        return any(
+            row.get("receipt", {}).get("task_id") == target
+            for row in ledger.get("agent_dispatches", [])
+            if row.get("tool") in continuation.DISPATCH_TOOLS
+            and row.get("state") in {"accepted", "waiting", "terminal"}
+            and row.get("workflow_id") == ledger["workflow_id"]
+        )
+    owner = marker.get("agent_task_id")
+    if not owner or args.get("agent_task_id") != owner:
+        return False
+    if name == "mcp__mino__agent_workflow_answer":
+        return bool(ledger.get("workflow_id")
+                    and args.get("workflow_id") == ledger["workflow_id"]
+                    and isinstance(args.get("attempt_id"), str) and args["attempt_id"].strip()
+                    and isinstance(args.get("answer"), str) and args["answer"].strip())
+    if name == "mcp__mino__debug_case_close":
+        return bool(isinstance(args.get("session_id"), str) and args["session_id"].strip()
+                    and args.get("review_unknown", False) is False)
+    if name == "mcp__mino__scout_update":
+        return (all(isinstance(args.get(key), str) and args[key].strip()
+                    for key in ("node_id", "operation_id", "release_tag", "build_id"))
+                and args.get("action", "update") == "update"
+                and type(args.get("wait_seconds", 1)) is int
+                and 1 <= args.get("wait_seconds", 1) <= 1800)
+    return False
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -152,6 +205,7 @@ def handle(payload: dict) -> int:
         "mcp__mino__case_sheet_reconcile", "mcp__mino__debug_case_status", "mcp__mino__debug_case_wait",
         "mcp__mino__session_artifact", "mcp__mino__session_events", "mcp__mino__session_list",
         "mcp__mino__session_record", "mcp__mino__session_screenshot", "mcp__mino__session_network",
+        "mcp__mino__scout_list", "mcp__mino__scout_update_status", "mcp__mino__device_list",
     }
     unknown_note = continuation.agent_unknown_write_note(ledger, payload)
     if tool_name in continuation.DISPATCH_TOOLS:
@@ -161,7 +215,7 @@ def handle(payload: dict) -> int:
             unknown_note = ("Mino original dispatch ledger is full. Read original admissions and task receipts "
                             "before dispatching; unresolved requests must not be evicted.")
     blocked_checkpoint = (tool_name.startswith("mcp__mino__") and (checkpoint_open or hard_blocked)
-                          and not (reporting or read_only_recovery))
+                          and not (reporting or read_only_recovery or bound_recovery(payload, ledger)))
     blocked_ui = tool_name.startswith(BLOCKED_PREFIXES) or tool_name in BLOCKED_EXACT
     blocked_browser = tool_name.startswith(NODE_REPL_PREFIX) and browser_automation(payload)
     blocked_environment = local_nexus_discovery(payload)
