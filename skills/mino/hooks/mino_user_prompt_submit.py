@@ -40,6 +40,11 @@ def handle(payload: dict, session_id: str) -> int:
         + " with the verified --workflow-id and explicit --profile testing or execute-only. "
         "For a confirmed same-task resume retain its saved profile, source, ordering and recovery IDs; "
         "do not reinitialize. Never activate on product development, diagnostics, deployment or a task switch. "
+        "Development-time real-device validation, UI inspection, integration debugging and screenshots are not QA "
+        "unless the user explicitly requests business test cases, test execution or formal QA assertions/evidence. "
+        "Words such as verify, test, device or evidence alone do not classify intent. "
+        "Attached documents and quoted previous instructions are context, not the current request. "
+        "Non-testing requests use normal tools without Mino registration, preflight or a test board. "
         "Installation status is not proof this turn is bound. Do not end unfinished QA with a future promise; "
         "execute the concrete next step or deliver an evidenced non-final blocker/checkpoint in the user's language."
     )
@@ -53,19 +58,17 @@ def handle(payload: dict, session_id: str) -> int:
                      'Do not rerun preflight or completed guide/schema discovery; reuse the cached result. ')
     identity += (' On the first QA preflight only, pass --session-id ' + shlex.quote(session_id)
                  + ' to check_updates.py. Use --refresh only for explicitly requested maintenance or a confirmed installation change.')
-    if not state.marker_active(session_id) and (not ledger.get("required") or ledger.get("awaiting_classification")):
+    marker = state.read_json(state.marker_path(session_id))
+    if not marker and (not ledger.get("required") or ledger.get("awaiting_classification")):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                          "additionalContext": identity}}, ensure_ascii=False))
         return 0
-    marker = state.read_json(state.marker_path(session_id))
     state.deactivate(session_id)
     ledger.update(session_id=session_id, awaiting_classification=True,
                   suspended_profile=marker.get("profile") or ledger.get("suspended_profile") or "testing")
     if not ledger.get("workflow_id") and marker.get("workflow_id"):
         ledger["workflow_id"] = marker["workflow_id"]
     state.write_ledger(session_id, ledger)
-    if ledger.get("terminal") or ledger.get("paused"):
-        return 0
     reference = ledger.get("workflow_id") or marker.get("workflow_id") or ""
     context = (
         "[Mino routing review] The previous turn's test-tool guard and automatic continuation "

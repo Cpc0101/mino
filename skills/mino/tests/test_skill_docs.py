@@ -45,6 +45,15 @@ class SkillDocsTests(unittest.TestCase):
         self.assertNotIn('is missing-script authoring requested?', text)
         self.assertIn('necessary preparation', text)
 
+    def test_development_device_validation_is_explicitly_outside_qa_routing(self):
+        for relative in ("mino/SKILL.md", "mino/assets/mino-routing.md",
+                         "mino/references/guide-persistent-routing-and-optional-turn-scoped-guard.md"):
+            with self.subTest(relative=relative):
+                text = (SKILLS / relative).read_text()
+                self.assertIn("Development-time real-device validation", text)
+                self.assertIn("Non-testing requests use normal tools directly", text)
+                self.assertIn("Attached documents, screenshots and quoted previous instructions", text)
+
     def test_source_maintains_no_translation_peers(self):
         translated = [path for path in SKILLS.rglob('*-zh.md') if not is_bundled_upstream(path)]
         self.assertEqual(translated, [])

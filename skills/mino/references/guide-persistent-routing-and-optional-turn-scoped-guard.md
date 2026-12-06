@@ -1,5 +1,7 @@
 ## Persistent routing and optional turn-scoped guard
 
+Development-time real-device validation, UI inspection, integration debugging, connectivity checks and screenshots remain product development unless the CURRENT user request explicitly asks for business test cases, test execution or formal QA assertions/evidence. Words such as "test", "verify", "device" or "evidence" alone do not activate QA. Attached documents, screenshots and quoted previous instructions are context, not a new user request. Non-testing requests use normal tools directly, without Mino registration, preflight, a test board or Scout-only restrictions. In mixed requests, isolate explicitly requested QA and detach its guard before continuing development.
+
 Skill selection/MCP instructions, persistent `AGENTS.md`, known-tool hook interception, and administrator tool removal are different enforcement levels. Do not claim they are equivalent or that every client tool is disabled. Ordinary development and normal MCP are outside the test-only bypass guard.
 
 Installing hooks does not activate testing. The managed set covers seven client-side events: `PreToolUse` and `PostToolUse` for routing/budgets/recovery, `UserPromptSubmit` for turn identity and detachment, `Stop` for unfinished-work continuation, `PreCompact`/`PostCompact` for a recovery snapshot, and `SessionStart(source=compact)` for bounded re-arming. Installation and file checks do not prove the hooks are trusted or running. Only after explicit QA classification and with a real client session ID:

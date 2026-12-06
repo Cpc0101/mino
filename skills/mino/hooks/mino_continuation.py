@@ -1004,7 +1004,16 @@ def marker_active(session_id: str) -> bool:
     state = read_json(path)
     expires = state.get("expires_at")
     now = time.time()
-    return (state.get("session_id") == session_id and type(expires) in (int, float)
+    ledger = read_ledger(session_id)
+    if ledger.get("awaiting_classification") or state.get("profile") not in {"testing", "execute-only"}:
+        return False
+    binding = state.get("workflow_id")
+    if state.get("scope") == "startup":
+        bound = ledger.get("startup_pending") is True
+    else:
+        bound = (isinstance(binding, str) and bool(binding.strip())
+                 and (not ledger.get("workflow_id") or ledger["workflow_id"] == binding))
+    return (bound and state.get("session_id") == session_id and type(expires) in (int, float)
             and now < expires <= now + MARKER_TTL_SECONDS)
 
 

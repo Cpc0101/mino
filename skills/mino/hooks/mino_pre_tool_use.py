@@ -2,12 +2,10 @@
 """Reject Scout UI bypass and local Nexus discovery in explicit test sessions."""
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sys
 import time
-from pathlib import Path
 
 import mino_continuation as continuation
 
@@ -66,17 +64,9 @@ def session_state(payload: dict) -> dict | None:
     session_id = payload.get("session_id")
     if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512:
         return None
-    path = Path(__file__).resolve().parent / "mino-test-sessions" / (hashlib.sha256(session_id.encode()).hexdigest() + ".json")
-    try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-        expires = state.get("expires_at")
-        now = time.time()
-        if not (state.get("session_id") == session_id and type(expires) in (int, float) and now < expires <= now + 86400):
-            return None
-    except (OSError, ValueError, TypeError, AttributeError):
+    if not continuation.marker_active(session_id):
         return None
-    profile = state.get("profile")
-    return {"profile": profile if isinstance(profile, str) else ""}
+    return continuation.read_json(continuation.marker_path(session_id))
 
 
 def testing_session(payload: dict) -> bool:

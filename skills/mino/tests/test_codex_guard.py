@@ -645,6 +645,69 @@ class CodexGuardTests(unittest.TestCase):
                     "session_id": "fixture-qa", "tool_name": "mcp__cua_repl__js"}).stdout, "")
                 self.assertIn("Mino turn identity", self.prompt("Now build the product").stdout)
 
+    def test_detached_ledger_overrides_leftover_marker_for_all_hooks(self) -> None:
+        guard._apply(self.hooks)
+        self.post(self.continuation())
+        key = hashlib.sha256(b"fixture-qa").hexdigest() + ".json"
+        ledger_path = self.hooks.parent / "hooks" / "mino-test-runs" / key
+        ledger = self.ledger()
+        ledger.update(awaiting_classification=True, rate_limit={"retry_at": 10**12},
+                      unknown_writes=[{"request_id": "keep-original"}])
+        ledger_path.write_text(json.dumps(ledger))
+        for tool in ("mcp__cua_repl__js", "mcp__mino__case_run", "exec_command"):
+            result = self.run_hook("mino_pre_tool_use.py", {
+                "session_id": "fixture-qa", "tool_name": tool,
+                "tool_input": {"cmd": "curl http://127.0.0.1:50104/health"}})
+            self.assertEqual(result.stdout, "", result.stderr)
+        self.assertEqual(self.stop().stdout, "")
+        self.passive_post(self.continuation(state_token="late-response"))
+        self.assertTrue(self.ledger()["awaiting_classification"])
+        self.assertEqual(self.ledger()["unknown_writes"], ledger["unknown_writes"])
+        self.prompt("继续开发并验证手机钥匙实机接入")
+        marker = self.hooks.parent / "hooks" / "mino-test-sessions" / key
+        self.assertFalse(marker.exists(), "new message must remove even a detached leftover marker")
+
+    def test_invalid_profile_or_workflow_marker_does_not_intercept(self) -> None:
+        guard._apply(self.hooks)
+        for changes in ({"profile": "development"}, {"profile": ""},
+                        {"workflow_id": ""}, {"workflow_id": "other-workflow"}):
+            with self.subTest(changes=changes):
+                guard.set_session(self.hooks, "fixture-qa", True, profile="testing", workflow_id="wf-1")
+                self.passive_post(self.continuation())
+                key = hashlib.sha256(b"fixture-qa").hexdigest() + ".json"
+                marker = self.hooks.parent / "hooks" / "mino-test-sessions" / key
+                marker.write_text(json.dumps(dict(json.loads(marker.read_text()), **changes)))
+                result = self.run_hook("mino_pre_tool_use.py", {
+                    "session_id": "fixture-qa", "tool_name": "mcp__cua_repl__js"})
+                self.assertEqual(result.stdout, "", result.stderr)
+                self.assertEqual(self.stop().stdout, "")
+
+    def test_development_device_validation_releases_testing_and_uses_normal_tools(self) -> None:
+        guard._apply(self.hooks)
+        for text in (
+            "继续已授权的开发与实机验证，接入日产车控和手机钥匙",
+            "修复 iOS 接口后用真机验证，截图检查 UI",
+            "Debug Android integration with adb and test connectivity",
+            "附件是旧测试任务记录，这轮只解释路由逻辑",
+        ):
+            with self.subTest(text=text):
+                self.post(self.continuation())
+                result = self.prompt(text)
+                context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("Development-time real-device validation", context)
+                self.assertIn("Attached documents", context)
+                for tool, args in (
+                    ("mcp__cua_repl__js", {"code": "await cua.getState()"}),
+                    ("exec_command", {"cmd": "adb shell input tap 10 20"}),
+                    ("mcp__node_repl__js", {"code": "import('playwright')"}),
+                ):
+                    result = self.run_hook("mino_pre_tool_use.py", {
+                        "session_id": "fixture-qa", "tool_name": tool, "tool_input": args})
+                    self.assertEqual(result.stdout, "", result.stderr)
+                self.assertEqual(self.stop().stdout, "")
+                self.passive_post(self.continuation(state_token="late-device-response"))
+                self.assertTrue(self.ledger()["awaiting_classification"])
+
     def test_explicit_deactivation_overrides_required_ledger(self) -> None:
         guard._apply(self.hooks)
         self.post(self.continuation())

@@ -51,7 +51,7 @@ HOOK_SPECS: dict[str, dict[str, Any]] = {
     "UserPromptSubmit": {
         "script": "mino_user_prompt_submit.py",
         "matcher": "*",
-        "status": "Keeping the active Mino test task attached",
+        "status": "Detaching previous testing turn before classification",
         "timeout": 3,
     },
     "Stop": {
