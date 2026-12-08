@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -129,7 +130,48 @@ def poll_local(action: dict, wait_seconds: float) -> dict:
         time.sleep(min(2, max(0, end - time.monotonic())))
 
 
-def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120) -> dict:
+
+def expired_recovery(previous: dict, approved: dict, schema: dict | None) -> tuple[dict | None, str]:
+    """Build one CAS recovery from an original, confirmed pre-dispatch receipt."""
+    if approved.get('enabled') is not True or approved.get('scout') is not True:
+        return None, 'Original Scout update authorization is no longer active'
+    observed = previous.get('confirmed_receipt')
+    if not isinstance(observed, dict):
+        return None, 'Original expired operation has no confirmed server receipt'
+    params = observed.get('params')
+    keys = {'build_id', 'release_tag', 'action', 'rollback_of', 'wait_seconds', 'reason'}
+    if (not isinstance(params, dict) or set(params) != keys
+            or any(not isinstance(previous.get(k), str) or not previous[k]
+                   for k in ('node_id', 'operation_id', 'build_id', 'release_tag'))
+            or any(observed.get(k) != previous.get(k) for k in ('node_id', 'operation_id'))
+            or any(params.get(k) != previous.get(k) for k in ('build_id', 'release_tag', 'wait_seconds', 'reason'))
+            or params.get('action') != previous.get('action', 'update')
+            or params.get('rollback_of') != previous.get('rollback_of', '')
+            or observed.get('state') != 'expired'):
+        return None, 'Original identity or complete fixed parameters are missing or mismatched'
+    if ('dispatched_at' not in observed or observed['dispatched_at'] is not None
+            or observed.get('update_hold') is not False):
+        return None, 'Server has not confirmed expired operation was never dispatched and hold released'
+    deadline = observed.get('deadline')
+    if type(deadline) not in (int, float) or not math.isfinite(deadline) or deadline <= 0:
+        return None, 'Original server deadline CAS token is missing or invalid'
+    if (params['action'] != 'update' or params['rollback_of'] != ''
+            or type(params['wait_seconds']) is not int or not 1 <= params['wait_seconds'] <= 1800
+            or not isinstance(params['reason'], str) or len(params['reason']) > 500):
+        return None, 'Original update parameters are invalid or unsupported'
+    if previous.get('expired_recovery'):
+        return None, 'Single bounded recovery already handed off; reconcile original operation, never renew again'
+    input_schema = schema.get('inputSchema') if isinstance(schema, dict) else None
+    properties = input_schema.get('properties') if isinstance(input_schema, dict) else None
+    if not isinstance(properties, dict) or 'resume_expired_deadline' not in properties:
+        return None, 'Server schema lacks resume_expired_deadline; upgrade Nexus or obtain current native MCP schema'
+    arguments = {**params, 'node_id': previous['node_id'],
+                 'operation_id': previous['operation_id'], 'resume_expired_deadline': deadline}
+    return {'name': 'scout_update', 'arguments': arguments}, ''
+
+
+def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120,
+                    scout_update_schema: dict | None = None) -> dict:
     initial = policy.authorize(checks, approved)
     receipt = {'schema': 1, 'started_at': int(time.time()), 'actions': []}
     try:
@@ -192,22 +234,16 @@ def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_secon
 
     previous = receipt.get('scout_operation')
     scout = next((a for a in actions if a['kind'] == 'update_scout'), None)
-    confirmed = (previous or {}).get('confirmed_receipt')
-    confirmed = confirmed if isinstance(confirmed, dict) else {}
-    params = confirmed.get('params')
-    params = params if isinstance(params, dict) else {}
-    if (previous and previous.get('state') == 'expired' and confirmed.get('state') == 'expired'
-            and confirmed.get('operation_id') == previous.get('operation_id')
-            and confirmed.get('node_id') == previous.get('node_id')
-            and all(params.get(key) == previous.get(key) for key in ('build_id', 'release_tag'))
-            and scout and scout.get('operation_id') != previous.get('operation_id')
-            and scout.get('build_id') != previous.get('build_id')):
-        # Expiration is a confirmed pre-dispatch terminal state, not an unknown write.
-        receipt.setdefault('scout_operation_history', []).append(previous)
-        receipt.pop('scout_operation', None)
-        receipt.pop('next_tool', None)
-        previous = None
-    if previous and previous.get('state') != 'succeeded':
+    if previous and previous.get('state') == 'expired':
+        tool, reason = expired_recovery(previous, approved, scout_update_schema)
+        if tool:
+            previous['expired_recovery'] = {'deadline': tool['arguments']['resume_expired_deadline'],
+                                            'handed_off_at': int(time.time()), 'next_tool': tool}
+            receipt['next_tool'] = tool
+        else:
+            receipt['actions'].append({'id': 'scout', 'state': 'unknown', 'reason': reason})
+            receipt['blocked_reason'] = reason
+    elif previous and previous.get('state') != 'succeeded':
         if previous.get('transport') == 'cli':
             try:
                 executable = check_updates.shutil.which('mino-scout')
@@ -252,8 +288,9 @@ def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_secon
     pending = bool(receipt.get('next_tool')) or final.get('update_available') or final.get('consent_required') or not final.get('check_complete')
     receipt.update(updated_at=int(time.time()), state='failed' if failed else 'pending' if pending else 'current',
                    changed=changed, requires_new_session=new_session, checks=final,
-                   next_action='Execute/query next_tool through Mino MCP and record-scout its original receipt.'
-                               if receipt.get('next_tool') else 'Inspect remaining unknown/consent actions.' if pending else 'Maintenance verified.')
+                   next_action=receipt.get('blocked_reason') or (
+                       'Execute/query next_tool through Mino MCP and record-scout its original receipt.'
+                       if receipt.get('next_tool') else 'Inspect remaining unknown/consent actions.' if pending else 'Maintenance verified.'))
     policy.atomic_write(receipt_path, receipt)
     return receipt
 
@@ -269,6 +306,7 @@ def main(argv=None) -> int:
     enable.add_argument('--components', default='skills,scout,routing,hooks')
     runner = commands.add_parser('run')
     runner.add_argument('--session-id')
+    runner.add_argument('--scout-update-schema', type=Path, help='Current native MCP scout_update schema receipt')
     runner.add_argument('--refresh', action='store_true')
     runner.add_argument('--wait-seconds', type=float, default=120)
     record = commands.add_parser('record-scout')
@@ -300,7 +338,8 @@ def main(argv=None) -> int:
                 else:
                     checks = check_updates.get_checks(8, args.session_id, args.refresh)
                     result = run_maintenance(checks, policy.read_policy(path), receipt_path,
-                                             min(600, max(0, args.wait_seconds)))
+                                             min(600, max(0, args.wait_seconds)),
+                                             policy.read_document(args.scout_update_schema) if args.scout_update_schema else None)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({'state': 'unknown', 'error': str(exc)}, ensure_ascii=False))
         return 1

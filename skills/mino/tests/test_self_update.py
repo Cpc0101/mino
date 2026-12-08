@@ -124,23 +124,33 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertEqual(len(result['checks']['automatic_actions']), 1)
         self.assertEqual(result['next_tool']['name'], 'scout_update_status')
 
-    def test_confirmed_expired_build_does_not_fence_new_authorized_release(self):
+    def test_confirmed_expired_recovery_ignores_new_authorized_release(self):
         original = updater.scout_handoff(self.scout_action(), {'scout_id': 'abc123'})
         observed = {'node_id': 'abc123', 'operation_id': original['operation_id'],
-                    'state': 'expired', 'params': {k: original[k] for k in ('build_id', 'release_tag')},
+                    'state': 'expired', 'params': {**{k: original[k] for k in ('build_id', 'release_tag', 'wait_seconds', 'reason')},
+                                                  'action': 'update', 'rollback_of': ''},
+                    'deadline': 1000, 'dispatched_at': None, 'update_hold': False,
                     'result': {'reason': 'idle timeout; not dispatched'}}
         policy.atomic_write(self.receipt, {'scout_operation': original})
         updater.record_scout(self.receipt, observed)
         snapshot = self.scout_snapshot()
         action = snapshot['consent_actions'][0]
         action.update(operation_id='new-operation', build_id='0.1.193-fixed', release_tag='v0.1.193')
-        with patch.object(updater, 'command_json', return_value={'running': True, 'scout_id': 'abc123'}):
-            result = updater.run_maintenance(snapshot, self.approved, self.receipt)
-        self.assertEqual(result['next_tool']['name'], 'scout_update')
-        self.assertEqual(result['scout_operation']['operation_id'], 'new-operation')
-        self.assertEqual(result['scout_operation_history'][0]['confirmed_receipt'], observed)
+        schema = {'inputSchema': {'properties': {'resume_expired_deadline': {'type': 'number'}}}}
+        with patch.object(updater, 'command_json') as command:
+            result = updater.run_maintenance(snapshot, self.approved, self.receipt, scout_update_schema=schema)
+        command.assert_not_called()
+        self.assertEqual(result['next_tool'], {'name': 'scout_update', 'arguments': {
+            **observed['params'], 'node_id': original['node_id'],
+            'operation_id': original['operation_id'], 'resume_expired_deadline': 1000}})
+        self.assertEqual(result['scout_operation']['operation_id'], original['operation_id'])
+        self.assertEqual(result['scout_operation']['confirmed_receipt'], observed)
+        self.assertNotIn('scout_operation_history', result)
+        again = updater.run_maintenance(snapshot, self.approved, self.receipt, scout_update_schema=schema)
+        self.assertNotIn('next_tool', again)
+        self.assertIn('Single bounded recovery', again['blocked_reason'])
 
-    def test_expired_replacement_requires_confirmed_identity_and_new_authorized_build(self):
+    def test_expired_incomplete_receipts_block_without_replacement_or_polling(self):
         for scenario in ('unconfirmed', 'wrong_node', 'wrong_operation', 'wrong_build',
                          'wrong_release', 'bad_receipt', 'bad_params', 'same_build',
                          'same_operation', 'waiting', 'unauthorized'):
@@ -174,7 +184,14 @@ class SelfUpdateTests(unittest.TestCase):
                 with patch.object(updater, 'command_json') as command:
                     result = updater.run_maintenance(snapshot, approved, self.receipt)
                 command.assert_not_called()
-                self.assertEqual(result['next_tool']['name'], 'scout_update_status')
+                if scenario == 'waiting':
+                    self.assertEqual(result['next_tool'], {'name': 'scout_update_status', 'arguments': {
+                        'node_id': original['node_id'], 'operation_id': original['operation_id']}})
+                    self.assertEqual(result['state'], 'pending')
+                else:
+                    self.assertNotIn('next_tool', result)
+                    self.assertEqual(result['state'], 'failed')
+                    self.assertTrue(result['blocked_reason'])
                 self.assertEqual(result['scout_operation'], original)
                 self.assertNotIn('scout_operation_history', result)
 

@@ -94,3 +94,19 @@ Do not force-stop executing nodes, delete locks, replay device actions, or treat
 Read actual installed-root VERSION/CHANGELOG, not the local development repository unless source maintenance is explicitly requested. For wrong instructions: follow facts and preserve user intent, do not permanently patch installed copies; record skill/section/original/actual behavior/nonsecret evidence for the source maintainer. Do not continue a blocked task just to avoid reporting failure.
 
 Maintainers edit source, update VERSION/CHANGELOG, verify, and publish only when requested. Keep each skill focused, evolving lists runtime-derived, and descriptions explicit about triggers/non-testing exclusions. Ordinary skill-repository development/checks do not start business QA or require Scout installs.
+
+### Expired original Scout update
+
+An expired receipt must not cause an endless `scout_update_status` loop or
+a replacement operation. Recover its complete original native MCP receipt
+first. When the deployed `scout_update` tool schema explicitly supports
+`resume_expired_deadline`, save that selected schema object and pass
+`self_update.py run --scout-update-schema <tool-schema.json>`. Execute only
+the exact returned same-operation handoff and record its original result.
+The client allows one bounded recovery with the original deadline CAS token,
+only while Scout authorization remains enabled, all original fixed params
+are present, and the server explicitly confirms no dispatch and no hold.
+Missing/old schema, incomplete evidence, unknown results or a second expiry
+are blocked, never permission to renew indefinitely or change the target.
+
+See [expired recovery contract and release receipts](../mino/references/expired-scout-recovery.md).
