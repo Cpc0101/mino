@@ -11,7 +11,8 @@ import mino_continuation as state
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
-    except Exception:
+    except Exception as exc:
+        state.log_hook_error("PostCompact", exc, stage="parse_stdin")
         return 0
     if not isinstance(payload, dict):
         return 0
@@ -21,8 +22,8 @@ def main() -> int:
     with state.session_transaction(session_id):
         try:
             state.capture_compact_capsule(session_id, payload, completed=True)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            state.log_hook_error("PostCompact", exc, stage="capture_compact_capsule")
     return 0
 
 

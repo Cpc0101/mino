@@ -11,15 +11,20 @@ import mino_continuation as state
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
-    except Exception:
+    except Exception as exc:
+        state.log_hook_error("PostToolUse", exc, stage="parse_stdin")
         return 0
     if not isinstance(payload, dict):
         return 0
     session_id = payload.get("session_id")
     if state.session_key(session_id) is None:
         return 0
-    with state.session_transaction(session_id):
-        return handle(payload, session_id)
+    try:
+        with state.session_transaction(session_id):
+            return handle(payload, session_id)
+    except Exception as exc:
+        state.log_hook_error("PostToolUse", exc, stage="handle")
+        return 0
 
 
 def handle(payload: dict, session_id: str) -> int:

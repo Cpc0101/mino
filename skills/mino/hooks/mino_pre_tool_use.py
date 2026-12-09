@@ -142,19 +142,24 @@ def bound_recovery(payload: dict, ledger: dict) -> bool:
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
-    except Exception:
+    except Exception as exc:
+        continuation.log_hook_error("PreToolUse", exc, stage="parse_stdin")
         payload = {}
     if not isinstance(payload, dict):
         return 0
     session_id = payload.get("session_id")
     if continuation.session_key(session_id) is None:
         return 0
-    with continuation.session_transaction(session_id):
-        try:
-            continuation.record_turn_tool(session_id, payload)
-        except (OSError, ValueError):
-            pass
-        return handle(payload)
+    try:
+        with continuation.session_transaction(session_id):
+            try:
+                continuation.record_turn_tool(session_id, payload)
+            except (OSError, ValueError) as exc:
+                continuation.log_hook_error("PreToolUse", exc, stage="record_turn_tool")
+            return handle(payload)
+    except Exception as exc:
+        continuation.log_hook_error("PreToolUse", exc, stage="handle")
+        return 0
 
 
 def handle(payload: dict) -> int:

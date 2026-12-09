@@ -897,7 +897,9 @@ def agent_watchdog_note(ledger: dict) -> str:
                 "Keep original requests and unknown writes; do not restart planning or publish PASS. "
                 "last_success=" + json.dumps(ledger.get("last_success"), ensure_ascii=False)
                 + "; next_tool=" + json.dumps(next_tool_hint(ledger), ensure_ascii=False))
-    if not ledger.get("first_dispatch_at") and now - start >= STARTUP_NOTICE_SECONDS:
+    plan = {str(item) for item in (ledger.get("startup_activity_plan") or []) if isinstance(item, str) and item}
+    expects_scout_dispatch = not (bool(plan) and plan <= NON_EXECUTION_ACTIVITIES)
+    if expects_scout_dispatch and not ledger.get("first_dispatch_at") and now - start >= STARTUP_NOTICE_SECONDS:
         return ("[Mino startup delayed] No first Scout dispatch recorded after 2 minutes. "
                 "Explain the exact missing binding/prerequisite with evidence, or perform the first "
                 "authorized action in the locked order. Dispatch is not evidence or PASS.")
@@ -952,6 +954,40 @@ def session_key(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip() or len(value) > 512:
         return None
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+NON_EXECUTION_ACTIVITIES = frozenset({'analysis', 'case_design', 'report'})
+DESIGN_DELIVERY_ACTIVITIES = frozenset({'analysis', 'case_design'})
+HOOK_ERROR_LOG_MAX_BYTES = 65536
+
+
+def log_hook_error(hook_name: str, exc: BaseException, *, stage: str = "", base: Path | None = None) -> None:
+    """Append a bounded, redacted single-line diagnostic entry without failing the hook."""
+    try:
+        directory = base or hooks_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "mino-hook-errors.log"
+        if path.exists() and path.stat().st_size > HOOK_ERROR_LOG_MAX_BYTES:
+            try:
+                tail = path.read_bytes()[-(HOOK_ERROR_LOG_MAX_BYTES // 2):]
+                path.write_bytes(tail)
+            except OSError:
+                pass
+        entry = {
+            "ts": round(time.time(), 3),
+            "hook": str(hook_name or "unknown")[:64],
+            "stage": str(stage or "")[:64],
+            "error_type": type(exc).__name__,
+            "error": str(exc).replace("\n", " ")[:200],
+        }
+        line = json.dumps(entry, ensure_ascii=False) + "\n"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, line.encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        return
 
 
 def hooks_dir() -> Path:
@@ -1163,8 +1199,14 @@ def record_startup_response(session_id: str, payload: dict) -> None:
             ledger['startup_phase'] = 'workflow_bound'
         if protocols.get('startup_ready') is True:
             ledger['startup_progress'] = True
+        activity_plan = [str(item) for item in (view.get('activity_plan') or []) if isinstance(item, str) and item]
+        if activity_plan:
+            ledger['startup_activity_plan'] = activity_plan
         status = view.get('reported_status', view.get('status'))
-        if (status == 'completed' and bool(view.get('activity_plan')) and set(view.get('activity_plan') or []) <= {'analysis', 'case_design'}
+        plan_set = set(activity_plan)
+        if (status == 'completed' and bool(plan_set)
+                and plan_set <= NON_EXECUTION_ACTIVITIES
+                and bool(plan_set & DESIGN_DELIVERY_ACTIVITIES)
                 and view.get('startup_delivered') and view.get('phase') and view.get('next_action')
                 and any(r.get('kind') == 'design_baseline' and r.get('relation', 'scope') == 'scope'
                         for r in view.get('links', []))):
