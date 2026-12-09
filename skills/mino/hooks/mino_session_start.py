@@ -11,15 +11,20 @@ import mino_continuation as state
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
-    except Exception:
+    except Exception as exc:
+        state.log_hook_error("SessionStart", exc, stage="parse_stdin")
         return 0
     if not isinstance(payload, dict) or payload.get("source") != "compact":
         return 0
     session_id = payload.get("session_id")
     if state.session_key(session_id) is None:
         return 0
-    with state.session_transaction(session_id):
-        context = state.compaction_recovery_context(session_id)
+    try:
+        with state.session_transaction(session_id):
+            context = state.compaction_recovery_context(session_id)
+    except Exception as exc:
+        state.log_hook_error("SessionStart", exc, stage="recovery_context")
+        return 0
     if not context:
         return 0
     print(json.dumps({"hookSpecificOutput": {
