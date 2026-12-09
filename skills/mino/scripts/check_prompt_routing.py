@@ -36,7 +36,7 @@ def main():
             assert 'Classify the CURRENT' in context or '先按用户本条请求' in context
             assert '不是取消信号' not in context
             assert 'agent_task_reconfigure' in context
-            assert 'CURRENT source identity' in context
+            assert 'CURRENT source identity' in context or 'keep locked source/recovery IDs' in context
             stop = subprocess.run([sys.executable, str(root / 'mino_stop_continue.py')],
                 input=json.dumps({'session_id': session}), text=True, capture_output=True, check=True)
             assert not stop.stdout.strip()

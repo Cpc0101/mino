@@ -1,0 +1,70 @@
+name: Skills source release
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate version and source syntax
+        run: |
+          python -B - <<'PY'
+          import ast, os, pathlib, re
+          root = pathlib.Path('.')
+          version = (root / 'VERSION').read_text().strip()
+          assert re.fullmatch(r'\d+\.\d+\.\d+', version)
+          if os.environ['GITHUB_REF'].startswith('refs/tags/'):
+              assert os.environ['GITHUB_REF_NAME'] == 'v' + version
+          for source in (root / 'skills').rglob('*.py'):
+              ast.parse(source.read_text(), filename=str(source))
+          entries = sorted((root / 'skills').glob('*/SKILL.md'))
+          assert entries
+          for entry in entries:
+              assert entry.read_text().startswith('---\n'), entry
+          print('Validated source syntax and', len(entries), 'skill entries at', version)
+          PY
+      - name: Validate routing contracts without installing hooks
+        run: |
+          python -B skills/mino/scripts/check_routing_contract.py
+          python -B skills/mino/scripts/check_prompt_routing.py
+      - name: Package fixed source and distribution manifest
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          mkdir -p dist
+          git archive --format=tar --prefix="mino-skills-$version/" HEAD | gzip -n > "dist/mino-skills-$version.tar.gz"
+          python -B - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path('.')
+          version = (root / 'VERSION').read_text().strip()
+          archive = root / 'dist' / ('mino-skills-' + version + '.tar.gz')
+          manifest = {'schema_version': 1, 'product': 'mino-skills', 'version': version,
+              'source_commit': os.environ['GITHUB_SHA'], 'filename': archive.name,
+              'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+              'skills': sorted(path.parent.name for path in (root / 'skills').glob('*/SKILL.md')),
+              'installs_clients': False, 'runs_cloud_service': False}
+          (root / 'dist' / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          PY
+          (cd dist && sha256sum mino-skills-*.tar.gz manifest.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mino-skills-source
+          path: dist/*
+          if-no-files-found: error
+      - name: Publish versioned source distribution
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
