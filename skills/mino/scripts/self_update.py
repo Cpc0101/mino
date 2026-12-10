@@ -177,6 +177,27 @@ def expired_recovery(previous: dict, approved: dict, schema: dict | None) -> tup
     return {'name': 'scout_update', 'arguments': arguments}, ''
 
 
+def _can_supersede_expired(previous: dict | None, scout: dict | None) -> bool:
+    """Archive a confirmed never-dispatched expired operation only when a newer target release exists."""
+    if not (isinstance(previous, dict) and isinstance(scout, dict)):
+        return False
+    if previous.get('state') != 'expired':
+        return False
+    if not scout.get('build_id') or scout.get('build_id') == previous.get('build_id'):
+        return False
+    observed = previous.get('confirmed_receipt')
+    if not isinstance(observed, dict):
+        return False
+    if (observed.get('state') != 'expired'
+            or observed.get('operation_id') != previous.get('operation_id')
+            or observed.get('node_id') != previous.get('node_id')
+            or 'dispatched_at' not in observed or observed['dispatched_at'] is not None
+            or observed.get('update_hold') is not False):
+        return False
+    submit_obs = (observed.get('result') or {}).get('last_submit_observation') or {}
+    return submit_obs.get('outcome') == 'not_attempted'
+
+
 def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path,
                              scout_update_schema: dict | None = None) -> dict:
     initial = policy.authorize(checks, approved)
@@ -241,6 +262,14 @@ def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path,
 
     previous = receipt.get('scout_operation')
     scout = next((a for a in actions if a['kind'] == 'update_scout'), None)
+    if _can_supersede_expired(previous, scout):
+        history = list(receipt.get('scout_operation_history') or [])
+        history.append({**previous, 'superseded_at': int(time.time()),
+                        'superseded_by_build_id': scout['build_id'],
+                        'superseded_by_release_tag': scout.get('release_tag', '')})
+        receipt['scout_operation_history'] = history[-20:]
+        receipt.pop('scout_operation', None)
+        previous = None
     if previous and previous.get('state') == 'expired':
         tool, reason = expired_recovery(previous, approved, scout_update_schema)
         if tool:
