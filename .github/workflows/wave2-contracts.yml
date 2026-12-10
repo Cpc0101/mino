@@ -74,6 +74,8 @@ jobs:
           mkdir -p receipts
           for repo in mino MinoNexus MinoScout MinoWorkbench; do echo "$repo $(git -C "$repo" rev-parse HEAD)"; done | tee receipts/revisions.txt
           python mino/scripts/check_case_run_contract.py --nexus MinoNexus --nexus-python "$(command -v python)" 2>&1 | tee receipts/hook.log
+          python -m unittest discover -s mino/skills/mino/tests -p 'test_*.py' 2>&1 | tee receipts/mino-tests.log
+          python mino/scripts/check_hook_dispatch_pressure.py 2>&1 | tee receipts/hook-pressure.log
           python MinoNexus/tools/check_wave2_mcp_mix.py 2>&1 | tee receipts/controls.log
           cd MinoWorkbench
           NEXUS_PYTHON="$(command -v python)" node scripts/check-recovery.mjs --cross-repo 2>&1 | tee ../receipts/workbench.log

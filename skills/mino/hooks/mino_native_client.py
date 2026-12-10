@@ -159,10 +159,13 @@ def handle(client: str, raw: dict) -> dict:
             state.atomic_write(record_path, record)
             return {}
         if event == 'PreToolUse':
-            # Only beforeMCPExecution owns the dispatch intent. The generic
-            # callback is also emitted for the same physical MCP invocation.
-            if (client == 'cursor' and raw.get('hook_event_name') == 'preToolUse'
-                    and state.effective_tool(value).get('tool_name') in state.DISPATCH_TOOLS):
+            # Only beforeMCPExecution owns MCP tool guards and dispatch intents.
+            # Cursor also emits generic preToolUse for the same physical MCP call.
+            generic_mcp = client == 'cursor' and raw.get('hook_event_name') == 'preToolUse' and (
+                str(raw.get('tool_name', '')).startswith('MCP:')
+                or str(value.get('tool_name', '')).startswith('mcp__')
+                or state.effective_tool(value).get('tool_name') in state.DISPATCH_TOOLS)
+            if generic_mcp:
                 return response(client, event, {})
             state.record_turn_tool(session, value)
             effective = state.effective_tool(value)

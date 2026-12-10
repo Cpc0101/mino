@@ -163,6 +163,16 @@ def main() -> int:
             except (OSError, ValueError) as exc:
                 continuation.log_hook_error("PreToolUse", exc, stage="record_turn_tool")
             return handle(payload)
+    except continuation.StateLockTimeout as exc:
+        continuation.log_hook_error("PreToolUse", exc, stage="lock_timeout")
+        effective = continuation.effective_tool(payload)
+        if str(effective.get("tool_name") or "") in continuation.DISPATCH_TOOLS:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                "permissionDecision": "deny", "permissionDecisionReason":
+                "Mino hook state lock timed out before recording durable dispatch intent; "
+                "refusing new execution dispatch. Read-only status checks and cancellations remain allowed."}},
+                ensure_ascii=False))
+        return 0
     except Exception as exc:
         continuation.log_hook_error("PreToolUse", exc, stage="handle")
         return 0

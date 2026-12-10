@@ -166,7 +166,7 @@ def main() -> int:
         if args.apply:
             result = apply(args.client, args.home)
         elif args.activate_startup_session or args.activate_session or args.deactivate_session or args.checkpoint_startup_session:
-            if inspect(args.client, args.home)['state'] != 'current':
+            if not args.deactivate_session and inspect(args.client, args.home)['state'] != 'current':
                 raise ValueError('Install and verify this client\'s native hooks first')
             path = layout(args.client, args.home)['engine']
             if args.checkpoint_startup_session:

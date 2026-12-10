@@ -45,27 +45,41 @@ LOCAL_SHELL_NAMES = {"exec", "exec_command", "shell", "shell_command", "bash",
 _LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
 _HELD_LOCKS = threading.local()
+STATE_LOCK_TIMEOUT_SECONDS = 2.0
+
+
+class StateLockTimeout(TimeoutError):
+    pass
 
 
 @contextmanager
-def session_transaction(session_id: str, base: Path | None = None):
+def session_transaction(session_id: str, base: Path | None = None, *, timeout: float | None = STATE_LOCK_TIMEOUT_SECONDS):
     """Serialize marker, ledger and discovery read-modify-write across processes."""
     key = session_key(session_id)
     if key is None:
         raise ValueError("Invalid session_id")
-    with _key_transaction(key, base):
+    with _key_transaction(key, base, timeout=timeout):
         yield
 
 
 @contextmanager
-def _key_transaction(key: str, base: Path | None = None, *, blocking=True):
+def _key_transaction(key: str, base: Path | None = None, *, blocking=True, timeout: float | None = STATE_LOCK_TIMEOUT_SECONDS):
     if not re.fullmatch(r"[a-f0-9]{64}", key):
         raise ValueError("Invalid state key")
     path = (base or hooks_dir()) / "mino-test-runs" / f"{key}.lock"
     identity = str(path.resolve())
     with _LOCKS_GUARD:
         lock = _LOCKS.setdefault(identity, threading.RLock())
-    if not lock.acquire(blocking=blocking):
+    deadline = None if (not blocking or timeout is None) else (time.monotonic() + max(0.0, float(timeout)))
+    if not blocking:
+        acquired = lock.acquire(blocking=False)
+    elif deadline is None:
+        acquired = lock.acquire()
+    else:
+        acquired = lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
+    if not acquired:
+        if blocking:
+            raise StateLockTimeout(f"Timed out waiting for session thread lock: {path.name}")
         yield False
         return
     try:
@@ -81,20 +95,30 @@ def _key_transaction(key: str, base: Path | None = None, *, blocking=True):
                 if os.fstat(fd).st_size == 0:
                     os.write(fd, b"\0")
                 os.lseek(fd, 0, os.SEEK_SET)
-                try:
-                    msvcrt.locking(fd, msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
-                except OSError:
-                    if blocking:
-                        raise
-                    yield False
-                    return
+                while True:
+                    try:
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if not blocking:
+                            yield False
+                            return
+                        if deadline is not None and time.monotonic() >= deadline:
+                            raise StateLockTimeout(f"Timed out waiting for session file lock: {path.name}") from None
+                        time.sleep(0.01)
             else:
                 import fcntl
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-                except BlockingIOError:
-                    yield False
-                    return
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if not blocking:
+                            yield False
+                            return
+                        if deadline is not None and time.monotonic() >= deadline:
+                            raise StateLockTimeout(f"Timed out waiting for session file lock: {path.name}") from None
+                        time.sleep(0.01)
             _HELD_LOCKS.paths = held | {identity}
             try:
                 yield True
@@ -143,8 +167,8 @@ def prune_hook_state(base: Path | None = None, *, now: float | None = None,
             return 0
         budget = max(1, min(int(max_files), 4096))
         for dirname, retention in ((TURN_DIR_NAME, STATE_CACHE_RETENTION_SECONDS),
-                                   ("mino-test-runs", STATE_CACHE_RETENTION_SECONDS),
-                                   ("mino-test-sessions", STATE_LEDGER_RETENTION_SECONDS)):
+                                   ("mino-test-runs", STATE_LEDGER_RETENTION_SECONDS),
+                                   ("mino-test-sessions", STATE_CACHE_RETENTION_SECONDS)):
             directory = root / dirname
             if not directory.is_dir():
                 continue
@@ -513,10 +537,12 @@ def record_success(session_id: str, payload: dict) -> None:
         return
 
 
-_HTTP_ERROR = re.compile(r"^(?:HTTP(?:/\d(?:\.\d)?)?\s+|.*?last status:\s*)([45]\d\d)\b", re.I)
+_HTTP_ERROR = re.compile(r"(?:^|\b|\()HTTP(?:/\d(?:\.\d)?)?\s+([45]\d\d)\b|last status:\s*([45]\d\d)\b", re.I)
+_MCP_RPC_ERROR = re.compile(r"\bMCP error\s+(-3200[12])\b", re.I)
 _POOL_TOOLS = {
     "control": {"agent_guide", "tool_search", "agent_task_inbox", "agent_task_get", "agent_task_list", "task_get",
-                "task_list", "task_snapshot", "task_admission", "task_cancel", "session_list"},
+                "task_list", "task_snapshot", "task_admission", "session_list"},
+    "task-cancel": {"task_cancel"},
     "evidence": {"debug_case_status", "session_record", "session_events", "session_artifact", "session_screenshot"},
     "cancel": {"debug_case_cancel", "debug_case_close"},
     "wait": {"task_wait", "debug_case_wait"},
@@ -535,9 +561,14 @@ def error_rows(value, depth=0, *, failed=False):
     if isinstance(value, str):
         parsed = _parse(value)
         if isinstance(parsed, str):
-            match = _HTTP_ERROR.match(value.strip())
-            if match:
-                yield {"status": int(match[1])}
+            text = value.strip()
+            match = _HTTP_ERROR.search(text)
+            rpc_match = _MCP_RPC_ERROR.search(text) if not match else None
+            if match or rpc_match:
+                if match:
+                    yield {"status": int(match[1] or match[2])}
+                elif rpc_match:
+                    yield {"code": "mcp_overloaded" if rpc_match[1] == "-32001" else "mcp_outcome_unknown"}
                 start = value.find("{")
                 if start >= 0:
                     try:
@@ -568,7 +599,7 @@ def error_rows(value, depth=0, *, failed=False):
 
 def rate_limit_response(value: Any) -> dict | None:
     rows = list(error_rows(value))
-    auth_busy = any(row.get("reason_code") == "mcp_auth_unavailable" for row in rows)
+    auth_busy = any(row.get("reason_code") in ("mcp_auth_unavailable", "mcp_session_unavailable") for row in rows)
     limited = any(str(row.get("status", row.get("status_code", ""))) == "429"
                   or row.get("code") in ("rate_limited", "mcp_overloaded")
                   or row.get("reason_code") in ("rate_limited", "mcp_overloaded", "figma_rate_limited")
@@ -585,7 +616,7 @@ def rate_limit_response(value: Any) -> dict | None:
             except (ValueError, TypeError, OverflowError):
                 pass
     scope = next((row["pool"].removeprefix("mcp-") for row in rows
-                  if row.get("pool") in ("mcp-tools", "mcp-control", "mcp-wait", "mcp-evidence", "mcp-cancel")), "")
+                  if row.get("pool") in ("mcp-tools", "mcp-control", "mcp-task-cancel", "mcp-wait", "mcp-evidence", "mcp-cancel")), "")
     return {"retry_after": max(waits) if waits else None, "hint_source": "server" if waits else "fallback",
             "scope": "auth" if auth_busy else scope,
             "reason_code": "mcp_auth_unavailable" if auth_busy else "rate_limited"}
@@ -1258,13 +1289,15 @@ def record_task_view(session_id: str, view: dict, *, waited: bool = False) -> No
         return
     ledger = read_ledger(session_id)
     original = ledger.get("waiting_task_id")
-    if original and original != view["task_id"]:
-        return
-    if not original and not any(row.get("tool") == "mcp__mino__case_run"
+    admitted = any(row.get("tool") == "mcp__mino__case_run"
             and row.get("workflow_id") == ledger.get("workflow_id")
             and row.get("receipt", {}).get("task_id") == view["task_id"]
             and row.get("state") in {"accepted", "waiting", "terminal"}
-            for row in ledger.get("agent_dispatches", [])):
+            for row in ledger.get("agent_dispatches", []))
+    if original and original != view["task_id"]:
+        if ledger.get("waiting_for_task") is True or not admitted:
+            return
+    elif not original and not admitted:
         return
     if ledger.get("waiting_version") != view["version"]:
         ledger["stagnant_continuations"] = 0

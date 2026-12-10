@@ -18,8 +18,8 @@ import update_policy as policy
 TERMINAL = {'succeeded', 'failed', 'rolled_back', 'cancelled', 'expired', 'needs_operator'}
 
 
-def maintenance_lock(path: Path):
-    return file_lock(path, timeout=0)
+def maintenance_lock(path: Path, timeout: float = 0):
+    return file_lock(path, timeout=timeout)
 
 
 def command_json(command: list[str], timeout: float = 180) -> dict:
@@ -320,7 +320,7 @@ def finish_local_wait(receipt_path, receipt, approved, wait_seconds):
     if verified:
         checks = command_json([sys.executable, str(Path(__file__).with_name('check_updates.py')),
                                '--json', '--refresh'], 90)
-    with maintenance_lock(receipt_path.with_name('self-update.lock')):
+    with maintenance_lock(receipt_path.with_name('self-update.lock'), timeout=5):
         current = policy.read_document(receipt_path)
         if current.get('scout_operation') != original:
             return current
