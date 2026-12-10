@@ -53,12 +53,16 @@ def main() -> int:
             assert denied({**ui, "tool_name": tool, "tool_input": {"command": command}}), command
             assert not denied({**ui, "session_id": "ordinary-development", "tool_name": tool,
                                "tool_input": {"command": command}}), command
-        for tool, command in [("exec_command", "mino-scout status"),
-                              ("read_file", "tests/REQ/C1.py"),
-                              ("read_file", "/Users/fixture/.codex/config.toml"),
-                              ("mcp__mino__agent_task_get", "fixture-task"),
-                              ("mcp__mino__debug_case_execute", "http://127.0.0.1:50104/fixture-target")]:
-            assert not denied({**ui, "tool_name": tool, "tool_input": {"command": command}}), command
+        for tool, tool_input in [("exec_command", {"command": "mino-scout status"}),
+                                 ("read_file", {"path": "tests/REQ/C1.py"}),
+                                 ("read_file", {"path": "/Users/fixture/.codex/config.toml"}),
+                                 ("mcp__mino__agent_task_get", {"task_id": "fixture-task"})]:
+            assert not denied({**ui, "tool_name": tool, "tool_input": tool_input}), tool
+        set_session(hooks, "qa/debug-target", True, profile="testing", workflow_id="wf-debug")
+        debug_target = {**ui, "session_id": "qa/debug-target", "tool_name": "mcp__mino__debug_case_execute",
+                        "tool_input": {"client_request_id": "fixture-debug",
+                                       "target_url": "http://127.0.0.1:50104/fixture-target"}}
+        assert not denied(debug_target), debug_target
         checks += 26
         assert set_session(hooks, "qa/session", True, "execute-only")["profile"] == "execute-only"
         for tool in ("mcp__mino__case_source_read", "mcp__mino__agent_workflow_init",
@@ -70,7 +74,7 @@ def main() -> int:
         for tool, tool_input in [
             ("mcp__mino__agent_workflow_get", {"workflow_id": "wf"}),
             ("mcp__mino__agent_workflow_start", {"stage": "verification"}),
-            ("mcp__mino__case_run", {"app_id": "app"}),
+            ("mcp__mino__case_run", {"app_id": "app", "client_request_id": "fixture-run"}),
             ("mcp__mino__agent_task_get", {"task_id": "tsk"}),
             ("mcp__mino__case_source_list", {"project_id": "p"}),
         ]:
