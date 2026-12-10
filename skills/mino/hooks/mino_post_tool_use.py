@@ -28,6 +28,11 @@ def main() -> int:
 
 
 def handle(payload: dict, session_id: str) -> int:
+    with state.batch_ledger(session_id):
+        return observe(payload, session_id)
+
+
+def observe(payload: dict, session_id: str) -> int:
     payload = state.effective_tool(payload)
     previous_wait = state.read_ledger(session_id).get("resource_wait")
     state.record_discovery(payload)
@@ -35,8 +40,10 @@ def handle(payload: dict, session_id: str) -> int:
     state.record_success(session_id, payload)
     state.record_tool_cost(session_id, payload)
     state.record_agent_observation(session_id, payload)
-    if state.marker_active(session_id) and state.rate_limit_response(payload.get("tool_response")) is not None:
-        rate = state.read_ledger(session_id).get("rate_limit")
+    limited = state.rate_limit_response(payload.get("tool_response"))
+    if str(payload.get("tool_name", "")).startswith("mcp__mino__") and state.marker_active(session_id) and limited:
+        rate = state.rate_buckets(state.read_ledger(session_id)).get(
+            limited["scope"] or state.rate_scope(payload["tool_name"]))
         if rate:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
                 "additionalContext": "[Mino rate limit] Wait before the next MCP call; do not replay writes. "

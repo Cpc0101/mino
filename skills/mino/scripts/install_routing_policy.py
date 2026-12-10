@@ -9,6 +9,7 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
+from maintenance_lock import file_lock
 from typing import Any
 
 START_MARKER = "<!-- mino-routing:start -->"
@@ -149,6 +150,11 @@ def _separator(text: str, newline: str) -> str:
 
 
 def _apply(path: Path) -> dict[str, Any]:
+    with file_lock(path.with_name("." + path.name + ".mino.lock")):
+        return _apply_locked(path)
+
+
+def _apply_locked(path: Path) -> dict[str, Any]:
     existing = _read_text(path)
     newline = _detect_newline(existing)
     block = _render_block(newline)
@@ -169,6 +175,11 @@ def _apply(path: Path) -> dict[str, Any]:
 
 
 def _remove(path: Path) -> dict[str, Any]:
+    with file_lock(path.with_name("." + path.name + ".mino.lock")):
+        return _remove_locked(path)
+
+
+def _remove_locked(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {"path": str(path), "state": "missing", "changed": False}
     existing = _read_text(path)

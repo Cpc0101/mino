@@ -141,6 +141,28 @@ class NativeGuardTests(unittest.TestCase):
         self.assertFalse(self.marker().exists())
         self.assertEqual(self.hook('stop', generation_id='turn-3', status='completed'), {})
 
+    def test_cursor_generic_and_mcp_pre_callbacks_create_one_intent(self):
+        self.install('cursor')
+        self.hook('beforeSubmitPrompt', prompt='QA')
+        self.activate()
+        # The actual Cursor callbacks do not require a tool_call_id.
+        for reverse in (False, True):
+            args = {'client_request_id': 'paired-' + str(reverse),
+                    'case_ids': ['1.2' if reverse else '3.4']}
+            callbacks = [('preToolUse', {'tool_name': 'mcp__mino__case_run', 'tool_input': args}),
+                         ('beforeMCPExecution', {'tool_name': 'case_run', 'mcp_server_name': 'mino',
+                                                  'tool_input': json.dumps(args)})]
+            for event, raw in (reversed(callbacks) if reverse else callbacks):
+                self.assertFalse(self.denied(self.hook(event, **raw)))
+            self.assertTrue(self.denied(self.hook(callbacks[1][0], **callbacks[1][1])))
+        path = self.paths['adapter'].parent / 'mino-test-runs' / self.marker().name
+        self.assertEqual(len(json.loads(path.read_text())['agent_dispatches']), 2)
+        post = {'tool_name': 'case_run', 'mcp_server_name': 'mino', 'tool_input': args,
+                'result_json': json.dumps({'ok': False, 'code': 'rate_limited', 'retry_after': 7})}
+        self.hook('postToolUse', **post)
+        self.hook('afterMCPExecution', **post)
+        self.assertEqual(json.loads(path.read_text())['rate_limit']['consecutive'], 1)
+
     def test_cursor_missing_prompt_hook_new_generation_detaches_stale_guard(self):
         self.install('cursor')
         self.hook('beforeSubmitPrompt', prompt='QA')

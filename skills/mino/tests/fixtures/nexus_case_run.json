@@ -1,0 +1,9 @@
+{
+  "isError": false,
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"ok\": true, \"summary\": \"回归任务已接单\", \"data\": {\"task_id\": \"CR261210171718770\", \"run_id\": \"CR261210171718770\", \"requested_total\": 1, \"total\": 1, \"skipped_cases\": [], \"preflight\": {\"runnable\": [\"CASE-1\"], \"blocked\": [], \"requested_total\": 1}}, \"context_usage\": {\"scope\": \"mcp_transport_only\", \"arguments_bytes\": 113, \"payload_bytes\": 252, \"external_agent_tokens\": null}, \"agent_task_id\": \"contract-board\", \"board_url\": \"https://fixture.invalid/testing/agents?agentTask=contract-board\", \"startup_message\": \"已开始：Case receipt contract\\n实时任务看板：https://fixture.invalid/testing/agents?agentTask=contract-board\\n测试范围：Case receipt contract\\n环境：环境尚未上报\\n当前阶段：正式测试\\n当前动作：CASE-1：设备未上报具体步骤\\n下一步：下一步尚未上报\\n任务 ID：contract-board\", \"requires_visible_startup\": true, \"startup_protocol\": {\"stage\": \"registered\", \"phase_reported\": false, \"workflow_ids\": [], \"progress_receipt\": null, \"startup_ready\": false, \"continuation_required\": false, \"completion_requires\": \"authoritative_current_scope_report_and_task_closeout_or_nonfinal_checkpoint\", \"contract\": \"agent_startup.v1\", \"required\": true, \"startup_is_completion\": false, \"progress_channel\": \"commentary\", \"continue_in_same_turn\": false, \"requires_current_request_binding\": true, \"compatible_transport\": \"startup_text_with_next_tool_call_not_content_only\", \"next_tool\": null, \"task_id\": \"contract-board\", \"board_url\": \"https://fixture.invalid/testing/agents?agentTask=contract-board\", \"declaration\": {}, \"after_declaration\": null, \"execution_authorized\": false, \"automatic_resume\": false}, \"answer_inbox\": {\"pending\": [], \"reader_tool\": \"agent_task_inbox\", \"auto_wakeup\": false}}"
+    }
+  ]
+}

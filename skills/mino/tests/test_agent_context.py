@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -309,19 +310,96 @@ class AgentContextTests(unittest.TestCase):
         self.assertEqual(state.dispatch_rejection({"reason_code": "mcp_overloaded"}), "mcp_overloaded")
         self.assertEqual(state.dispatch_rejection({"operation_started": True, "code": "mcp_overloaded"}), "")
 
-    def test_direct_case_run_task_view_starts_wait_watchdog(self):
-        self.hook("mcp__mino__case_run", {"agent_task_id": "owner", "client_request_id": "direct-run"},
-                  {"ok": True, "data": {"task_id": "run-direct", "version": "v1",
-                                          "execution_pending": True}})
-        self.hook("mcp__mino__task_wait", {"task_id": "run-direct", "after_version": "v1",
-                                            "timeout_sec": 10},
-                  {"ok": True, "data": {"task_id": "run-direct", "version": "v1",
-                                          "execution_pending": True, "wait_timed_out": True}})
+    def test_direct_case_run_contract_allows_recovery_and_followup_task_views(self):
+        fixture = Path(os.environ.get("MINO_CASE_RUN_CONTRACT_FIXTURE")
+                       or Path(__file__).with_name("fixtures") / "nexus_case_run.json")
+        response = json.loads(fixture.read_text())
+        body = json.loads(response["content"][0]["text"])
+        original = body["data"]
+        owner = body["agent_task_id"]
+        guard.set_session(self.hooks, "fixture", False)
+        guard.set_session(self.hooks, "fixture", True, "testing", "contract-workflow", owner)
+        task = original["task_id"]
+        self.assertEqual(original["run_id"], task)
+        args = {"agent_task_id": owner, "client_request_id": "case-contract-request"}
+        self.pre("mcp__mino__case_run", args)
+        self.hook("mcp__mino__case_run", args, response)
         ledger = json.loads(self.path.read_text())
-        self.assertEqual(ledger["waiting_task_id"], "run-direct")
-        self.assertEqual(ledger["waiting_poll_timed_out"], "run-direct")
+        row = ledger["agent_dispatches"][0]
+        self.assertEqual(row["receipt"]["task_id"], task)
+        self.assertEqual(row["state"], "accepted")
+        ledger["blocked"] = True
+        self.path.write_text(json.dumps(ledger))
+        self.assertNotEqual(self.pre("mcp__mino__task_cancel", {"task_id": task}).get("permissionDecision"), "deny")
+        self.assertEqual(self.pre("mcp__mino__task_cancel", {"task_id": "foreign"}).get("permissionDecision"), "deny")
+        self.hook("mcp__mino__task_snapshot", {"task_id": task},
+                  {"ok": True, "data": {"task_id": task, "version": "v1", "execution_pending": True}})
+        self.hook("mcp__mino__task_wait", {"task_id": task, "after_version": "v1", "timeout_sec": 10},
+                  {"ok": True, "data": {"task_id": task, "version": "v1",
+                                        "execution_pending": True, "wait_timed_out": True}})
+        ledger = json.loads(self.path.read_text())
+        self.assertEqual(ledger["waiting_task_id"], task)
+        self.assertEqual(ledger["waiting_poll_timed_out"], task)
         self.assertTrue(guard._STATE.waiting_stalled(
             {**ledger, "last_agent_progress_at": time.time() - 301}, time.time()))
+        self.hook("mcp__mino__task_snapshot", {"task_id": task},
+                  {"ok": True, "data": {"task_id": task, "version": "v2", "execution_pending": False}})
+        self.assertEqual(json.loads(self.path.read_text())["agent_dispatches"][0]["state"], "terminal")
+
+    def test_successful_business_429_does_not_trigger_or_clear_other_pool(self):
+        rate = {"ok": False, "code": "rate_limited", "retry_after": 5}
+        self.hook("mcp__mino__case_run", {"client_request_id": "limited"}, rate)
+        checkpoint = {"status": "unconfirmed", "facts": {"rate_limit": rate}}
+        ledger = json.loads(self.path.read_text())
+        ledger["stop_checkpoint"] = checkpoint
+        self.path.write_text(json.dumps(ledger))
+        for tool in ("session_events", "task_snapshot", "agent_task_inbox"):
+            self.hook("mcp__mino__" + tool, {}, {"isError": False,
+                      "content": [{"type": "text", "text": json.dumps({"ok": True, "data": {
+                          "status": 429, "detail": "429 Too Many Requests"}})}]})
+        ledger = json.loads(self.path.read_text())
+        self.assertEqual(ledger["stop_checkpoint"], checkpoint)
+        self.assertEqual(ledger["rate_limits"]["tools"]["consecutive"], 1)
+        self.assertNotIn("permissionDecision", self.pre("mcp__mino__task_snapshot", {}))
+        self.assertNotIn("permissionDecision", self.pre("mcp__mino__agent_task_inbox", {}))
+
+    def test_sibling_sessions_share_only_identified_nexus_pool_backoff(self):
+        response = {"jsonrpc": "2.0", "error": {"code": -32001, "data": {
+            "pool": "mcp-tools", "reason_code": "mcp_overloaded", "operation_started": False,
+            "status": 429, "retry_after": 7}}}
+        self.hook("mcp__mino__case_run", {"client_request_id": "capacity"}, response)
+        guard.set_session(self.hooks, "sibling", True, "testing", "other-wf", "other-board")
+        def sibling(name, args):
+            res = subprocess.run([sys.executable, str(self.base / "mino_pre_tool_use.py")],
+                input=json.dumps({"session_id": "sibling", "tool_name": "mcp__mino__" + name, "tool_input": args}),
+                capture_output=True, text=True, check=True)
+            return res.stdout
+        self.assertIn("MCP cooldown", sibling("case_run", {"client_request_id": "other"}))
+        self.assertNotIn("MCP cooldown", sibling("task_snapshot", {"task_id": "other-task"}))
+
+    def test_transport_prefix_rejections_and_inconclusive_conflicts(self):
+        state = guard._STATE
+        value = 'HTTP 503 Service Unavailable: {"error":{"data":{"operation_started":false, "reason_code":"mcp_auth_unavailable","retry_after":999999}}}'
+        self.assertEqual(state.dispatch_rejection(value), "mcp_auth_unavailable")
+        self.assertEqual(state.rate_limit_response(value)["retry_after"], 3600)
+        self.assertEqual(state.dispatch_rejection({"ok": False, "code": "conflict"}), "")
+        self.assertEqual(state.dispatch_rejection({"ok": True, "data": {"code": "rate_limited"}}), "")
+        for code in ("agent_task_paused", "agent_task_binding_required", "rate_limited", "invalid_argument"):
+            self.assertEqual(state.dispatch_rejection({"isError": True, "content": [
+                {"type": "text", "text": json.dumps({"ok": False, "code": code})}]}), code)
+
+    def test_requirement_and_unscoped_case_identity(self):
+        state = guard._STATE
+        def select(requirement, case):
+            if requirement is None:
+                return state.formal_selection({"case_ids": [case]})
+            return state.formal_selection({"script_targets": [{"requirement_id": requirement, "case_ids": [case]}]})
+        a, b = select("123.a", "1.2"), select("234.b", "1.2")
+        self.assertTrue(a and b and state.selections_disjoint(a, b))
+        self.assertFalse(state.selections_disjoint(a, select(None, "1.2")))
+        self.assertFalse(state.selections_disjoint(select(None, "1.2"), b))
+        self.assertTrue(state.selections_disjoint(a, select(None, "other")))
+        self.assertFalse(state.selections_disjoint([a[0].split(":")[0]], b))
 
     def test_exact_next_tool_in_checkpoint_is_preserved(self):
         data = {**self.data(), 'next_tool': {'tool': 'quality_document_get', 'arguments': {'revision_id': 'dr'}}}

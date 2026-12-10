@@ -21,15 +21,20 @@ def main() -> int:
     if state.session_key(session_id) is None:
         return 0
     try:
-        state.prune_hook_state()
-    except (OSError, ValueError) as exc:
-        state.log_hook_error("UserPromptSubmit", exc, stage="prune_state")
-    try:
         with state.session_transaction(session_id):
-            return handle(payload, session_id)
+            result = handle(payload, session_id)
+        prune()
+        return result
     except Exception as exc:
         state.log_hook_error("UserPromptSubmit", exc, stage="handle")
         return 0
+
+
+def prune():
+    try:
+        state.prune_hook_state()
+    except (OSError, ValueError) as exc:
+        state.log_hook_error("UserPromptSubmit", exc, stage="prune_state")
 
 
 def handle(payload: dict, session_id: str) -> int:

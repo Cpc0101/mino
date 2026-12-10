@@ -1,0 +1,3 @@
+`nexus_case_run.json` is the unmodified CallToolResult captured with MinoNexus `tools/capture_case_run_contract.py`. Device inventory and preflight inputs are synthetic; the in-process MCP and HTTP routes, original run admission, SQLite commit and response projection are real. No Scout job is executed.
+
+Run `python3 scripts/check_case_run_contract.py` from the mino checkout to test a freshly generated result against the consumer. The default producer is the sibling MinoNexus checkout and its virtual environment; override with `--nexus` and `--nexus-python` where needed. The standalone hook suite uses the stored snapshot when the producer isn't present.

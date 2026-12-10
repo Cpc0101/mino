@@ -121,11 +121,6 @@ def handle(client: str, raw: dict) -> dict:
     event = value.get('hook_event_name')
     if state.session_key(session) is None:
         return response(client, event, {})
-    if event == 'UserPromptSubmit':
-        try:
-            state.prune_hook_state()
-        except (OSError, ValueError) as exc:
-            state.log_hook_error('Native', exc, stage='prune_state')
     with state.session_transaction(session):
         record_path = client_record(session)
         record = state.read_json(record_path)
@@ -149,7 +144,9 @@ def handle(client: str, raw: dict) -> dict:
             state.atomic_write(record_path, record)
             if continuation:
                 return {'continue': True}
-            return response(client, event, detach(client, value))
+            detached = response(client, event, detach(client, value))
+            prompt.prune()
+            return detached
         if client == 'cursor' and event in {'PreToolUse', 'PostToolUse', 'Stop'}:
             generation = value.get('turn_id')
             if generation and record.get('generation') != generation:
@@ -162,6 +159,11 @@ def handle(client: str, raw: dict) -> dict:
             state.atomic_write(record_path, record)
             return {}
         if event == 'PreToolUse':
+            # Only beforeMCPExecution owns the dispatch intent. The generic
+            # callback is also emitted for the same physical MCP invocation.
+            if (client == 'cursor' and raw.get('hook_event_name') == 'preToolUse'
+                    and state.effective_tool(value).get('tool_name') in state.DISPATCH_TOOLS):
+                return response(client, event, {})
             state.record_turn_tool(session, value)
             effective = state.effective_tool(value)
             args = effective.get('tool_input')
@@ -180,7 +182,8 @@ def handle(client: str, raw: dict) -> dict:
         if event == 'PostToolUse':
             # Cursor's MCP-specific callback carries the authoritative server identity and result.
             generic_mcp = client == 'cursor' and raw.get('hook_event_name') == 'postToolUse' and (
-                str(raw.get('tool_name', '')).startswith(('MCP:', 'mcp__')))
+                str(raw.get('tool_name', '')).startswith('MCP:')
+                or str(value.get('tool_name', '')).startswith('mcp__'))
             result = {} if generic_mcp else capture(post.handle, value, session)
             if client == 'cursor' and record.get('context_pending'):
                 record['context_pending'] = False

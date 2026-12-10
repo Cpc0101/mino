@@ -119,6 +119,12 @@ def bound_recovery(payload: dict, ledger: dict) -> bool:
             and row.get("state") in {"accepted", "waiting", "terminal"}
             and row.get("workflow_id") == ledger["workflow_id"]
         )
+    if name == "mcp__mino__debug_case_cancel" and args.get("session_id"):
+        return any(row.get("tool") == "mcp__mino__debug_case_execute"
+                   and row.get("workflow_id") == ledger["workflow_id"]
+                   and row.get("request", {}).get("session_id") == args["session_id"]
+                   and row.get("request", {}).get("client_request_id") == args.get("client_request_id")
+                   for row in ledger.get("agent_dispatches", []))
     owner = marker.get("agent_task_id")
     if not owner or args.get("agent_task_id") != owner:
         return False
@@ -179,8 +185,12 @@ def handle(payload: dict) -> int:
             "adjust_budget", "pause", "resume", "cancel", "query",
         }
     ledger = continuation.read_ledger(payload.get("session_id"))
-    rate = ledger.get("rate_limit", {})
-    if tool_name.startswith("mcp__mino__") and time.time() < rate.get("retry_at", 0):
+    buckets = continuation.rate_buckets(ledger)
+    scoped = [buckets.get(key, {}) for key in ("auth", continuation.rate_scope(tool_name))]
+    rate = max(scoped + continuation.transport_cooldowns(tool_name), key=lambda row: row.get("retry_at", 0))
+    recovery_control = tool_name in {"mcp__mino__task_cancel", "mcp__mino__debug_case_cancel",
+                                     "mcp__mino__task_snapshot", "mcp__mino__agent_task_inbox"}
+    if tool_name.startswith("mcp__mino__") and not recovery_control and time.time() < rate.get("retry_at", 0):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
             "permissionDecision": "deny", "permissionDecisionReason":
             "Mino MCP cooldown (" + str(rate.get("reason_code", "rate_limited")) + "): wait "
@@ -195,7 +205,7 @@ def handle(payload: dict) -> int:
     read_only_recovery = tool_name in {
         "mcp__mino__agent_workflow_get", "mcp__mino__agent_workflow_list",
         "mcp__mino__agent_workflow_sheet_output_get", "mcp__mino__agent_workflow_sheet_output_preview",
-        "mcp__mino__agent_guide", "mcp__mino__tool_search", "mcp__mino__agent_task_list",
+        "mcp__mino__agent_task_inbox", "mcp__mino__agent_guide", "mcp__mino__tool_search", "mcp__mino__agent_task_list",
         "mcp__mino__task_admission", "mcp__mino__task_get", "mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__task_report",
         "mcp__mino__task_list", "mcp__mino__task_resource_recovery_preview",
         "mcp__mino__case_sheet_reconcile", "mcp__mino__debug_case_status", "mcp__mino__debug_case_wait",

@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from maintenance_lock import file_lock
 import shlex
 import sys
 
@@ -91,6 +92,11 @@ def inspect(client: str, home: Path | None = None) -> dict:
 
 def apply(client: str, home: Path | None = None) -> dict:
     paths = layout(client, home)
+    with file_lock(paths['config'].with_name("." + paths['config'].name + ".mino.lock")):
+        return _apply_locked(client, home, paths)
+
+
+def _apply_locked(client, home, paths):
     for path in [paths['config'], paths['routing'], paths['engine'], paths['adapter'], paths['metadata']]:
         if path.is_symlink():
             raise ValueError('Refusing to replace a symlink: ' + str(path))

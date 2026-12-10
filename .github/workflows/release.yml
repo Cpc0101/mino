@@ -37,6 +37,8 @@ jobs:
         run: |
           python -B skills/mino/scripts/check_routing_contract.py
           python -B skills/mino/scripts/check_prompt_routing.py
+      - name: Validate captured Nexus receipt and local hook contracts
+        run: python -B -m unittest discover -s skills/mino/tests -q
       - name: Package fixed source and distribution manifest
         run: |
           set -euo pipefail

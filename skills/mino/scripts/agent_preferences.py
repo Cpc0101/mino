@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from maintenance_lock import file_lock
 import stat
 import tempfile
 
@@ -48,6 +49,11 @@ def read_preferences(path: Path | None = None) -> dict:
 
 
 def set_startup_think(path: Path, enabled: bool) -> None:
+    with file_lock(path.with_name("." + path.name + ".mino.lock")):
+        return set_startup_think_locked(path, enabled)
+
+
+def set_startup_think_locked(path: Path, enabled: bool) -> None:
     if type(enabled) is not bool:
         raise ValueError("startup_think must be a boolean")
     try:

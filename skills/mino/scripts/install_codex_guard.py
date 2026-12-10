@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from maintenance_lock import file_lock
 from typing import Any
 
 from agent_preferences import read_preferences, startup_snapshot
@@ -246,6 +247,11 @@ def inspect_guard(hooks_path: str | Path | None = None) -> dict[str, Any]:
 
 
 def _apply(hooks_path: Path) -> dict[str, Any]:
+    with file_lock(hooks_path.with_name("." + hooks_path.name + ".mino.lock")):
+        return _apply_locked(hooks_path)
+
+
+def _apply_locked(hooks_path: Path) -> dict[str, Any]:
     payload = _read_json(hooks_path)
     hooks = payload.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -283,6 +289,11 @@ def _apply(hooks_path: Path) -> dict[str, Any]:
 
 
 def _remove(hooks_path: Path) -> dict[str, Any]:
+    with file_lock(hooks_path.with_name("." + hooks_path.name + ".mino.lock")):
+        return _remove_locked(hooks_path)
+
+
+def _remove_locked(hooks_path: Path) -> dict[str, Any]:
     scripts = default_script_paths(hooks_path)
     if not hooks_path.exists():
         for path in scripts.values():

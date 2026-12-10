@@ -1,0 +1,91 @@
+name: Four-repository candidate contracts (no deployment)
+on:
+  workflow_dispatch:
+    inputs:
+      nexus:
+        description: MinoNexus candidate commit (40 hex)
+        required: true
+        type: string
+      scout:
+        description: MinoScout candidate commit (40 hex)
+        required: true
+        type: string
+      workbench:
+        description: MinoWorkbench candidate commit (40 hex)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - name: Require exact reviewable revisions
+        env:
+          NEXUS: ${{ inputs.nexus }}
+          SCOUT: ${{ inputs.scout }}
+          WORKBENCH: ${{ inputs.workbench }}
+        run: |
+          set -eu
+          for sha in "$NEXUS" "$SCOUT" "$WORKBENCH"; do [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; done
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: mino
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: Cpc0101/MinoNexus
+          ref: ${{ inputs.nexus }}
+          path: MinoNexus
+          token: ${{ secrets.MINO_CONTRACT_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: Cpc0101/MinoScout
+          ref: ${{ inputs.scout }}
+          path: MinoScout
+          token: ${{ secrets.MINO_CONTRACT_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: Cpc0101/MinoWorkbench
+          ref: ${{ inputs.workbench }}
+          path: MinoWorkbench
+          token: ${{ secrets.MINO_CONTRACT_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install candidate dependencies on the disposable runner
+        run: |
+          python -m pip install ./MinoNexus ./MinoScout
+          python -m playwright install --with-deps chromium
+          npm ci --prefix MinoWorkbench
+      - name: Real producers and consumers
+        env:
+          VITE_NEXUS_URL: https://nexus.minocc.top
+        run: |
+          set -eo pipefail
+          mkdir -p receipts
+          for repo in mino MinoNexus MinoScout MinoWorkbench; do echo "$repo $(git -C "$repo" rev-parse HEAD)"; done | tee receipts/revisions.txt
+          python mino/scripts/check_case_run_contract.py --nexus MinoNexus --nexus-python "$(command -v python)" 2>&1 | tee receipts/hook.log
+          python MinoNexus/tools/check_wave2_mcp_mix.py 2>&1 | tee receipts/controls.log
+          cd MinoWorkbench
+          NEXUS_PYTHON="$(command -v python)" node scripts/check-recovery.mjs --cross-repo 2>&1 | tee ../receipts/workbench.log
+          python scripts/check-finding-browser.py 2>&1 | tee ../receipts/browser.log
+      - name: Legacy nginx migration and failed-switch rollback
+        run: |
+          set -eo pipefail
+          docker run --rm -v "$PWD/MinoNexus/scripts:/scripts:ro" -v "$PWD/MinoNexus/tools:/fixture:ro" \
+            -v "$PWD/MinoWorkbench/deploy/nginx:/templates:ro" -e WAVE2_DISPOSABLE_CONTAINER=1 \
+            nginx:1.28-alpine sh -ec 'apk add --no-cache bash python3 openssl coreutils util-linux >/dev/null; bash /fixture/check_workbench_routing_container.sh' 2>&1 | tee receipts/nginx.log
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: candidate-contract-receipts
+          path: receipts/

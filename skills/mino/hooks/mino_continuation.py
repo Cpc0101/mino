@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
+from copy import deepcopy
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ STATE_PRUNE_INTERVAL_SECONDS = 86400
 STATE_CACHE_RETENTION_SECONDS = 30 * 86400
 STATE_LEDGER_RETENTION_SECONDS = 90 * 86400
 STATE_PRUNE_MAX_FILES = 256
-SCRIPT_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+SCRIPT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}")
 STATE_KEY_FILE = re.compile(r"^([a-f0-9]{64})(?:\.checks)?\.json$")
 TURN_DIR_NAME = "mino-turn-timing"
 MAX_TURN_TOOL_KINDS = 48
@@ -57,17 +58,20 @@ def session_transaction(session_id: str, base: Path | None = None):
 
 
 @contextmanager
-def _key_transaction(key: str, base: Path | None = None):
+def _key_transaction(key: str, base: Path | None = None, *, blocking=True):
     if not re.fullmatch(r"[a-f0-9]{64}", key):
         raise ValueError("Invalid state key")
     path = (base or hooks_dir()) / "mino-test-runs" / f"{key}.lock"
     identity = str(path.resolve())
     with _LOCKS_GUARD:
         lock = _LOCKS.setdefault(identity, threading.RLock())
-    with lock:
+    if not lock.acquire(blocking=blocking):
+        yield False
+        return
+    try:
         held = getattr(_HELD_LOCKS, "paths", set())
         if identity in held:
-            yield
+            yield True
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
@@ -77,17 +81,29 @@ def _key_transaction(key: str, base: Path | None = None):
                 if os.fstat(fd).st_size == 0:
                     os.write(fd, b"\0")
                 os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+                except OSError:
+                    if blocking:
+                        raise
+                    yield False
+                    return
             else:
                 import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+                except BlockingIOError:
+                    yield False
+                    return
             _HELD_LOCKS.paths = held | {identity}
             try:
-                yield
+                yield True
             finally:
                 _HELD_LOCKS.paths = held
         finally:
             os.close(fd)
+    finally:
+        lock.release()
 
 
 def _ledger_is_prunable(ledger: dict) -> bool:
@@ -117,7 +133,9 @@ def prune_hook_state(base: Path | None = None, *, now: float | None = None,
     runs.mkdir(parents=True, exist_ok=True)
     gc_key = hashlib.sha256(b"mino-hook-state-maintenance").hexdigest()
     removed = 0
-    with _key_transaction(gc_key, root):
+    with _key_transaction(gc_key, root, blocking=False) as acquired:
+        if not acquired:
+            return 0
         stamp = root / ".mino-state-prune.json"
         previous = read_json(stamp)
         last_run = previous.get("last_run_at", 0)
@@ -146,7 +164,9 @@ def prune_hook_state(base: Path | None = None, *, now: float | None = None,
                 except OSError:
                     continue
                 key = match.group(1)
-                with _key_transaction(key, root):
+                with _key_transaction(key, root, blocking=False) as acquired:
+                    if not acquired:
+                        continue
                     try:
                         if now - path.stat().st_mtime < retention:
                             continue
@@ -493,15 +513,66 @@ def record_success(session_id: str, payload: dict) -> None:
         return
 
 
+_HTTP_ERROR = re.compile(r"^(?:HTTP(?:/\d(?:\.\d)?)?\s+|.*?last status:\s*)([45]\d\d)\b", re.I)
+_POOL_TOOLS = {
+    "control": {"agent_guide", "tool_search", "agent_task_inbox", "agent_task_get", "agent_task_list", "task_get",
+                "task_list", "task_snapshot", "task_admission", "task_cancel", "session_list"},
+    "evidence": {"debug_case_status", "session_record", "session_events", "session_artifact", "session_screenshot"},
+    "cancel": {"debug_case_cancel", "debug_case_close"},
+    "wait": {"task_wait", "debug_case_wait"},
+}
+
+
+def rate_scope(tool):
+    name = tool.removeprefix("mcp__mino__")
+    return next((pool for pool, names in _POOL_TOOLS.items() if name in names), "tools")
+
+
+def error_rows(value, depth=0, *, failed=False):
+    """Inspect only transport metadata until an error envelope is established."""
+    if depth > 8:
+        return
+    if isinstance(value, str):
+        parsed = _parse(value)
+        if isinstance(parsed, str):
+            match = _HTTP_ERROR.match(value.strip())
+            if match:
+                yield {"status": int(match[1])}
+                start = value.find("{")
+                if start >= 0:
+                    try:
+                        parsed, _ = json.JSONDecoder().raw_decode(value[start:])
+                    except (ValueError, RecursionError):
+                        return
+                    yield from error_rows(parsed, depth + 1, failed=True)
+            return
+        yield from error_rows(parsed, depth + 1, failed=failed)
+        return
+    if not isinstance(value, dict) or value.get("ok") is True:
+        return
+    # A successful MCP result's text may contain arbitrary application traffic.
+    if value.get("isError") is False:
+        return
+    failed = failed or failed_envelope(value) or any(key in value for key in
+                ("reason_code", "operation_started", "operation_executed")) or (
+                str(value.get("status", value.get("status_code", ""))) == "429")
+    if failed:
+        yield value
+    for key in ("result", "error", "detail", "structuredContent", "data"):
+        if key in value and (failed or key in {"result", "structuredContent"}):
+            yield from error_rows(value[key], depth + 1, failed=failed)
+    for part in value.get("content", [])[:64] if isinstance(value.get("content"), list) else []:
+        if isinstance(part, dict) and part.get("type") == "text":
+            yield from error_rows(part.get("text"), depth + 1, failed=failed)
+
+
 def rate_limit_response(value: Any) -> dict | None:
-    rows = list(response_objects(value))
+    rows = list(error_rows(value))
     auth_busy = any(row.get("reason_code") == "mcp_auth_unavailable" for row in rows)
     limited = any(str(row.get("status", row.get("status_code", ""))) == "429"
                   or row.get("code") in ("rate_limited", "mcp_overloaded")
                   or row.get("reason_code") in ("rate_limited", "mcp_overloaded", "figma_rate_limited")
                   for row in rows)
-    if not limited:
-        limited = bool(re.search(r"\b429\s+(?:Too Many Requests|TooManyRequests)\b", str(value), re.I))
     if not limited and not auth_busy:
         return None
     waits = []
@@ -510,36 +581,82 @@ def rate_limit_response(value: Any) -> dict | None:
             try:
                 seconds = float(row.get(key)) / (1000 if key.endswith("_ms") else 1)
                 if math.isfinite(seconds) and seconds > 0:
-                    waits.append(seconds)
+                    waits.append(min(seconds, 3600))
             except (ValueError, TypeError, OverflowError):
                 pass
+    scope = next((row["pool"].removeprefix("mcp-") for row in rows
+                  if row.get("pool") in ("mcp-tools", "mcp-control", "mcp-wait", "mcp-evidence", "mcp-cancel")), "")
     return {"retry_after": max(waits) if waits else None, "hint_source": "server" if waits else "fallback",
+            "scope": "auth" if auth_busy else scope,
             "reason_code": "mcp_auth_unavailable" if auth_busy else "rate_limited"}
 
 
+def shared_cooldown_path(scope):
+    # All Mino calls in this client installation route to the configured Nexus.
+    # Persist only a transport deadline, never account/board/task identities.
+    return hooks_dir() / "mino-mcp-cooldowns" / (scope + ".json")
+
+
+def publish_cooldown(scope, rate):
+    path = shared_cooldown_path(scope)
+    key = hashlib.sha256(("mino-nexus-pool:" + scope).encode()).hexdigest()
+    with _key_transaction(key):
+        if read_json(path).get("retry_at", 0) < rate["retry_at"]:
+            atomic_write(path, {k: rate[k] for k in ("scope", "retry_at", "retry_after", "reason_code")})
+
+
+def transport_cooldowns(tool):
+    if not tool.startswith("mcp__mino__"):
+        return []
+    now = time.time()
+    rates = [read_json(shared_cooldown_path(scope)) for scope in ("auth", rate_scope(tool))]
+    return [r for r in rates if type(r.get("retry_at")) in (int, float) and now < r["retry_at"] <= now + 3600]
+
+
+def rate_buckets(ledger):
+    if "rate_limits" in ledger:
+        return dict(ledger["rate_limits"])
+    old = ledger.get("rate_limit") or {}
+    return {old.get("scope") or rate_scope(old.get("tool", "")): old} if old else {}
+
+
 def record_rate_limit(session_id: str, payload: dict) -> None:
-    if not marker_active(session_id) or not str(payload.get("tool_name", "")).startswith("mcp__mino__"):
+    tool = str(payload.get("tool_name", ""))
+    if not marker_active(session_id) or not tool.startswith("mcp__mino__"):
         return
     args = payload.get("tool_input", {})
     owner = read_json(marker_path(session_id)).get("agent_task_id")
     if isinstance(args, dict) and owner and args.get("agent_task_id") not in (None, "", owner):
         return
     ledger = read_ledger(session_id)
+    limits = rate_buckets(ledger)
     limited = rate_limit_response(payload.get("tool_response"))
+    scope = rate_scope(tool)
     if limited is not None:
-        count = int(ledger.get("rate_limit", {}).get("consecutive", 0)) + 1
+        scope = limited["scope"] or scope
+        count = int(limits.get(scope, {}).get("consecutive", 0)) + 1
         wait = limited["retry_after"] or min(60, 2 ** min(count, 6))
-        ledger["rate_limit"] = {"reason_code": limited["reason_code"], "tool": payload["tool_name"],
+        limits[scope] = {"reason_code": limited["reason_code"], "tool": tool, "scope": scope,
             "consecutive": count, "retry_after": wait, "retry_at": time.time() + wait,
             "observed_at": time.time(), "status": "blocked" if count >= 3 else "retrying",
             "hint_source": limited["hint_source"], "blocked": count >= 3,
             "business_verdict": "not_evaluated", "automatic_replay_allowed": False}
-        write_ledger(session_id, ledger)
-    elif ledger.get("rate_limit") and discovery_response(payload.get("tool_response")) is not None:
+        if limited["scope"]:
+            # Nexus supplied a transport pool (or auth failure). A provider's
+            # tool-specific rate limit must not throttle unrelated sessions.
+            publish_cooldown(scope, limits[scope])
+    elif limits and discovery_response(payload.get("tool_response")) is not None:
+        limits.pop(scope, None)
+        limits.pop("auth", None)
+    else:
+        return
+    if limits:
+        ledger["rate_limits"] = limits
+        ledger["rate_limit"] = max(limits.values(), key=lambda row: (row.get("blocked", False), row.get("observed_at", 0)))
+    else:
         ledger.pop("rate_limit", None)
-        if ledger.get("stop_checkpoint", {}).get("facts", {}).get("rate_limit"):
-            ledger.pop("stop_checkpoint", None)
-        write_ledger(session_id, ledger)
+        ledger.pop("rate_limits", None)
+    write_ledger(session_id, ledger)
 
 
 def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
@@ -745,7 +862,7 @@ def agent_unknown_write_note(ledger: dict, payload: dict) -> str:
             current = formal_selection(args)
             prior = original.get("formal_selection")
             if (args.get("client_request_id") != original.get("client_request_id")
-                    and current and isinstance(prior, list) and prior and set(prior).isdisjoint(current)):
+                    and current and isinstance(prior, list) and prior and selections_disjoint(prior, current)):
                 continue
         if name == "mcp__mino__case_run" or (
                 row.get("tool") == "mcp__mino__debug_case_execute" and
@@ -775,6 +892,9 @@ def execution_receipt(value: Any, depth: int = 0, *, admission: bool = False) ->
             nested = execution_receipt(value.get(key), depth + 1, admission=admission)
             if nested is not None:
                 result.update(nested)
+            elif (value.get("ok") is True and isinstance(value.get(key), dict)
+                  and isinstance(value[key].get("task_id"), str)):
+                result.update(value[key])
         return result
     for key in ("data", "result", "structuredContent"):
         found = execution_receipt(value.get(key), depth + 1, admission=admission)
@@ -799,6 +919,8 @@ def valid_dispatch_id(value: Any) -> bool:
 def formal_selection(args: dict) -> list[str]:
     """Hash a bounded, explicit selection; wildcard or ambiguous scope stays fenced."""
     targets = args.get("script_targets")
+    if not targets and args.get("case_ids"):
+        targets = [{"requirement_id": "", "case_ids": args["case_ids"]}]
     if not isinstance(targets, list) or not 0 < len(targets) <= 256:
         return []
     selection = set()
@@ -807,7 +929,7 @@ def formal_selection(args: dict) -> list[str]:
         if not isinstance(target, dict):
             return []
         requirement, cases = target.get("requirement_id"), target.get("case_ids")
-        if not isinstance(requirement, str) or not SCRIPT_ID.fullmatch(requirement.strip()):
+        if not isinstance(requirement, str) or (requirement and not SCRIPT_ID.fullmatch(requirement.strip())):
             return []
         if not isinstance(cases, list) or not cases or count + len(cases) > 256:
             return []
@@ -815,19 +937,41 @@ def formal_selection(args: dict) -> list[str]:
         for case in cases:
             if not isinstance(case, str) or not SCRIPT_ID.fullmatch(case.strip()):
                 return []
-            selection.add(hashlib.sha256(case.strip().encode()).hexdigest())
+            # Keep both dimensions: top-level case_ids may have no requirement.
+            digest = hashlib.sha256(case.strip().encode()).hexdigest()
+            scope = hashlib.sha256(requirement.strip().encode()).hexdigest() if requirement.strip() else "*"
+            selection.add(digest + ":" + scope)
     return sorted(selection)
+
+
+def selections_disjoint(prior, current):
+    # A pre-upgrade hash without a requirement is a wildcard for that case.
+    original = {}
+    for item in prior:
+        case, _, scope = item.partition(":")
+        original.setdefault(case, set()).add(scope or "*")
+    for item in current:
+        case, _, scope = item.partition(":")
+        scopes = original.get(case)
+        if scopes and (scope == "*" or "*" in scopes or scope in scopes):
+            return False
+    return True
 
 
 def dispatch_rejection(value: Any) -> str:
     """Accept explicit pre-dispatch codes/flags, not generic HTTP or transport failure."""
-    rows = list(response_objects(value, response_envelope=True))
+    rows = list(error_rows(value))
     if any(row.get("operation_started") is True or row.get("operation_executed") is True for row in rows):
+        return ""
+    if any(row.get("reason_code") in ("mcp_outcome_unknown", "result_uncertain")
+           or row.get("code") == "result_uncertain" for row in rows):
         return ""
     for row in rows:
         code = row.get("reason_code") or row.get("code")
         if (row.get("operation_started") is False or row.get("operation_executed") is False
-                or code in ("mcp_auth_unavailable", "mcp_overloaded", "tool_schema_changed")):
+                or code in ("mcp_auth_unavailable", "mcp_overloaded", "tool_schema_changed", "rate_limited",
+                            "agent_task_binding_required", "agent_task_paused", "auth_required", "forbidden",
+                            "not_found", "invalid_argument")):
             return str(code or "operation_not_started")[:160]
     return ""
 
@@ -920,6 +1064,8 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
     # Persist hashes and routing identities, never source code or raw results.
     identities = dispatch_identities(args)
     receipt = execution_receipt(payload.get("tool_response"), admission=name == "mcp__mino__task_admission")
+    if name == "mcp__mino__case_run" and receipt and not isinstance(receipt.get("task_id"), str):
+        receipt = None
     if identities:
         ledger["last_agent_observation"] = {"tool": name, "identities": identities,
                                           "at": time.time(), "accepted": receipt is not None}
@@ -944,7 +1090,7 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
             previous = {"tool": name, "request": identities, "at": time.time(), "state": "unknown",
                         "workflow_id": read_json(marker_path(session_id)).get("workflow_id")}
             dispatches.append(previous)
-        mismatch = receipt is not None and (any(
+        mismatch = receipt is not None and ((owner and receipt.get("agent_task_id") not in (None, "", owner)) or any(
                 receipt.get(key) is not None and identities.get(key) is not None
                 and receipt[key] != identities[key] for key in ("client_request_id", "session_id")) or (
                     name == "mcp__mino__case_run" and receipt.get("request_id") not in (None, request)) or (
@@ -1269,11 +1415,32 @@ def deactivate(session_id: str) -> None:
             pass
 
 
+@contextmanager
+def batch_ledger(session_id):
+    """Commit the post-call observers' ledger updates once under the session lock."""
+    with session_transaction(session_id):
+        pending = {}
+        _HELD_LOCKS.batch = (session_id, pending)
+        try:
+            yield
+        finally:
+            del _HELD_LOCKS.batch
+            if "ledger" in pending:
+                write_ledger(session_id, pending["ledger"])
+
+
 def read_ledger(session_id: str) -> dict:
+    ident, pending = getattr(_HELD_LOCKS, "batch", (None, {}))
+    if ident == session_id and "ledger" in pending:
+        return deepcopy(pending["ledger"])
     return read_json(ledger_path(session_id))
 
 
 def write_ledger(session_id: str, ledger: dict) -> None:
+    ident, pending = getattr(_HELD_LOCKS, "batch", (None, {}))
+    if ident == session_id:
+        pending["ledger"] = deepcopy(ledger)
+        return
     path = ledger_path(session_id)
     if path is not None:
         atomic_write(path, ledger, 0o600)

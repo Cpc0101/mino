@@ -15,7 +15,7 @@ import install_skills
 from maintenance_lock import file_lock
 import update_policy as policy
 
-TERMINAL = {'succeeded', 'failed', 'rolled_back', 'cancelled', 'expired'}
+TERMINAL = {'succeeded', 'failed', 'rolled_back', 'cancelled', 'expired', 'needs_operator'}
 
 
 def maintenance_lock(path: Path):
@@ -71,7 +71,7 @@ def record_scout(receipt_path: Path, observed: dict) -> dict:
     if any(params.get(k) != original.get(k) for k in ('build_id', 'release_tag')):
         raise ValueError('Scout receipt changed the fixed release identity')
     state = observed.get('state')
-    if state not in TERMINAL | {'waiting_idle', 'installing', 'restarting', 'verifying', 'needs_operator'}:
+    if state not in TERMINAL | {'waiting_idle', 'installing', 'restarting', 'verifying'}:
         raise ValueError('Unrecognized Scout maintenance state')
     if state == 'succeeded':
         result = observed.get('result') or {}
@@ -103,7 +103,7 @@ def poll_local(action: dict, wait_seconds: float) -> dict:
         result = command_json(command, 15)
         if result.get('operation_id') != action['operation_id']:
             raise ValueError('Scout returned a different operation')
-        if result.get('state') in TERMINAL | {'needs_operator', 'not_found'}:
+        if result.get('state') in TERMINAL | {'not_found'}:
             if result.get('state') == 'succeeded' and (
                     result.get('running_build_id') != action['build_id']
                     or result.get('running_version_verified') is not True):
@@ -113,6 +113,29 @@ def poll_local(action: dict, wait_seconds: float) -> dict:
             return {**result, 'next_command': command}
         time.sleep(min(2, max(0, end - time.monotonic())))
 
+
+
+def reconcile_local(receipt_path):
+    """Observe one manually repaired stopped-node update without resubmitting it."""
+    receipt = policy.read_document(receipt_path)
+    original = receipt.get('scout_operation') or {}
+    if original.get('state') != 'needs_operator' or original.get('transport') != 'cli':
+        raise ValueError('Expected the original CLI needs_operator receipt')
+    executable = check_updates.shutil.which('mino-scout')
+    if not executable:
+        raise ValueError('Original Scout CLI is unavailable')
+    result = poll_local({**original, 'command': [executable]}, 0)
+    if result['state'] not in ('succeeded', 'rolled_back', 'failed', 'cancelled'):
+        raise ValueError('Original local operation still requires operator reconciliation')
+    receipt['scout_operation'] = {**original, **result}
+    receipt['scout_operation'].pop('next_command', None)
+    receipt.pop('next_tool', None)
+    receipt.pop('blocked_reason', None)
+    receipt.update(state='needs_verification' if result['state'] == 'succeeded' else 'failed',
+                   next_action='Verify the running Scout and retain the original operation receipt.',
+                   updated_at=int(time.time()))
+    policy.atomic_write(receipt_path, receipt)
+    return receipt
 
 
 def expired_recovery(previous: dict, approved: dict, schema: dict | None) -> tuple[dict | None, str]:
@@ -154,7 +177,7 @@ def expired_recovery(previous: dict, approved: dict, schema: dict | None) -> tup
     return {'name': 'scout_update', 'arguments': arguments}, ''
 
 
-def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120,
+def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path,
                              scout_update_schema: dict | None = None) -> dict:
     initial = policy.authorize(checks, approved)
     receipt = {'schema': 1, 'started_at': int(time.time()), 'actions': []}
@@ -227,13 +250,16 @@ def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path, wa
         else:
             receipt['actions'].append({'id': 'scout', 'state': 'unknown', 'reason': reason})
             receipt['blocked_reason'] = reason
+    elif previous and previous.get('state') in TERMINAL - {'succeeded'}:
+        receipt['blocked_reason'] = ('Original Scout operation ended in ' + previous['state']
+                                     + '; preserve its receipt and reconcile before another update.')
     elif previous and previous.get('state') != 'succeeded':
         if previous.get('transport') == 'cli':
             try:
                 executable = check_updates.shutil.which('mino-scout')
                 if not executable:
                     raise ValueError('Scout CLI unavailable; keep the original operation')
-                result = poll_local({**previous, 'command': [executable]}, wait_seconds)
+                result = poll_local({**previous, 'command': [executable]}, 0)
                 receipt['scout_operation'] = {**previous, **result}
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 receipt['actions'].append({'id': 'scout', 'state': 'unknown', 'reason': str(exc)})
@@ -257,7 +283,7 @@ def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path, wa
                     receipt['scout_operation']['state'] = 'submitting_local'
                     policy.atomic_write(receipt_path, receipt)
                     command_json(scout['command'])
-                result = poll_local(scout, wait_seconds)
+                result = poll_local(scout, 0)
                 receipt['scout_operation'] = {**receipt.get('scout_operation', {}), **result}
                 changed |= result.get('state') == 'succeeded'
             else:
@@ -268,7 +294,7 @@ def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path, wa
     final = command_json([sys.executable, str(Path(__file__).with_name('check_updates.py')), '--json', '--refresh'], 90) if changed else fresh
     final = policy.authorize(final, approved)
     failed = (any(a['state'] in {'failed', 'unknown'} for a in receipt['actions'])
-              or (receipt.get('scout_operation') or {}).get('state') in {'failed', 'rolled_back', 'needs_operator', 'not_found'})
+              or (receipt.get('scout_operation') or {}).get('state') in {'failed', 'rolled_back', 'cancelled', 'needs_operator', 'not_found'})
     pending = bool(receipt.get('next_tool')) or final.get('update_available') or final.get('consent_required') or not final.get('check_complete')
     receipt.update(updated_at=int(time.time()), state='failed' if failed else 'pending' if pending else 'current',
                    changed=changed, requires_new_session=new_session, checks=final,
@@ -279,13 +305,47 @@ def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path, wa
     return receipt
 
 
-def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120,
-                    scout_update_schema: dict | None = None, *, _lock_held: bool = False) -> dict:
-    """Serialize receipt updates for direct callers as well as the CLI."""
-    if _lock_held:
-        return _run_maintenance_locked(checks, approved, receipt_path, wait_seconds, scout_update_schema)
+def finish_local_wait(receipt_path, receipt, approved, wait_seconds):
+    """Observe outside the mutation lock; commit only against the operation we read."""
+    original = receipt.get('scout_operation') or {}
+    if (wait_seconds <= 0 or original.get('transport') != 'cli' or not original.get('next_command')
+            or original.get('state') in TERMINAL | {'not_found'}):
+        return receipt
+    executable = check_updates.shutil.which('mino-scout')
+    if not executable:
+        raise ValueError('Scout CLI unavailable; keep the original operation')
+    result = poll_local({**original, 'command': [executable]}, wait_seconds)
+    # Successful running verification still requires a fresh component preflight.
+    verified = result['state'] == 'succeeded'
+    if verified:
+        checks = command_json([sys.executable, str(Path(__file__).with_name('check_updates.py')),
+                               '--json', '--refresh'], 90)
     with maintenance_lock(receipt_path.with_name('self-update.lock')):
-        return _run_maintenance_locked(checks, approved, receipt_path, wait_seconds, scout_update_schema)
+        current = policy.read_document(receipt_path)
+        if current.get('scout_operation') != original:
+            return current
+        operation = {**original, **result}
+        if result['state'] in TERMINAL | {'not_found'}:
+            operation.pop('next_command', None)
+        current['scout_operation'] = operation
+        if verified:
+            checks = policy.authorize(checks, approved)
+            fresh = checks.get('check_complete') and not (checks.get('update_available') or checks.get('consent_required'))
+            current.update(changed=True, checks=checks,
+                           state='failed' if current['state'] == 'failed' else 'current' if fresh else 'pending',
+                           next_action='Inspect remaining actions and fresh component checks.')
+        elif result['state'] in TERMINAL | {'not_found'}:
+            current.update(state='failed', next_action='Inspect original Scout update receipt; do not replay.')
+        current['updated_at'] = int(time.time())
+        policy.atomic_write(receipt_path, current)
+        return current
+
+
+def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120,
+                    scout_update_schema: dict | None = None) -> dict:
+    with maintenance_lock(receipt_path.with_name('self-update.lock')):
+        receipt = _run_maintenance_locked(checks, approved, receipt_path, scout_update_schema)
+    return finish_local_wait(receipt_path, receipt, approved, wait_seconds)
 
 
 def main(argv=None) -> int:
@@ -295,6 +355,7 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('status')
     commands.add_parser('disable')
+    commands.add_parser('reconcile-local', help='After manual recovery, observe the original CLI operation once')
     enable = commands.add_parser('enable', help='Only after the human explicitly requests automatic updates')
     enable.add_argument('--components', default='skills,scout,routing,hooks')
     runner = commands.add_parser('run')
@@ -326,14 +387,17 @@ def main(argv=None) -> int:
                     if not components or components - {'skills', 'scout', 'routing', 'hooks'}:
                         raise ValueError('Unsupported maintenance components')
                     result = policy.enable_policy(check_updates.get_checks(8), components, path)
+                elif args.command == 'reconcile-local':
+                    result = reconcile_local(receipt_path)
                 elif args.command == 'record-scout':
                     result = record_scout(receipt_path, policy.read_document(args.file))
                 else:
                     checks = check_updates.get_checks(8, args.session_id, args.refresh)
-                    result = run_maintenance(checks, policy.read_policy(path), receipt_path,
-                                             min(600, max(0, args.wait_seconds)),
-                                             policy.read_document(args.scout_update_schema) if args.scout_update_schema else None,
-                                             _lock_held=True)
+                    approved = policy.read_policy(path)
+                    result = _run_maintenance_locked(checks, approved, receipt_path,
+                        policy.read_document(args.scout_update_schema) if args.scout_update_schema else None)
+            if args.command == 'run':
+                result = finish_local_wait(receipt_path, result, approved, min(600, max(0, args.wait_seconds)))
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({'state': 'unknown', 'error': str(exc)}, ensure_ascii=False))
         return 1

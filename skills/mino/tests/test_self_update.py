@@ -264,6 +264,47 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertEqual(result['state'],'installing')
         self.assertEqual(result['next_command'][1],'update-status')
 
+    def test_needs_operator_is_not_polled_or_replaced(self):
+        original = updater.scout_handoff(self.scout_action(), {'scout_id': 'abc123'})
+        policy.atomic_write(self.receipt, {'scout_operation': original})
+        observed = {'node_id': original['node_id'], 'operation_id': original['operation_id'],
+                    'params': {k: original[k] for k in ('build_id', 'release_tag')}, 'state': 'needs_operator'}
+        updater.record_scout(self.receipt, observed)
+        with patch.object(updater, 'command_json', side_effect=AssertionError):
+            result = updater.run_maintenance(self.scout_snapshot(), self.approved, self.receipt)
+        self.assertEqual(result['state'], 'failed')
+        self.assertNotIn('next_tool', result)
+
+    def test_manual_local_reconciliation_requires_original_running_build(self):
+        action = self.scout_action()
+        original = {**action, 'state': 'needs_operator', 'transport': 'cli'}
+        policy.atomic_write(self.receipt, {'scout_operation': original})
+        observed = {'state': 'succeeded', 'operation_id': original['operation_id'],
+                    'running_version_verified': True, 'running_build_id': original['build_id']}
+        with patch.object(checks.shutil, 'which', return_value='/fixture/mino-scout'), patch.object(
+                updater, 'command_json', return_value=observed) as command:
+            receipt = updater.reconcile_local(self.receipt)
+            self.assertEqual(receipt['state'], 'needs_verification')
+            command.assert_called_once_with(['/fixture/mino-scout', 'update-status', original['operation_id']], 15)
+
+    def test_cli_status_wait_does_not_hold_maintenance_lock(self):
+        action = self.scout_action()
+        def command(args, timeout=180):
+            if args[1] == 'status':
+                return {'running': False, 'scout_id': 'abc123'}
+            if args[1] == 'update-status':
+                return {'state': 'installing', 'operation_id': action['operation_id']}
+            self.fail('unexpected command: ' + str(args))
+        with patch.object(updater, 'command_json', side_effect=command):
+            result = updater.run_maintenance(self.scout_snapshot(), self.approved, self.receipt, 0)
+        def observe(action, wait_seconds):
+            with updater.maintenance_lock(self.receipt.with_name('self-update.lock')):
+                return {'state': 'rolled_back', 'operation_id': action['operation_id']}
+        with patch.object(updater, 'poll_local', side_effect=observe), patch.object(checks.shutil, 'which', return_value='/fixture/mino-scout'):
+            result = updater.finish_local_wait(self.receipt, result, self.approved, 30)
+        self.assertEqual(result['state'], 'failed')
+        self.assertNotIn('next_command', result['scout_operation'])
+
     def test_unverified_running_build_is_rejected(self):
         action=self.scout_action()
         with patch.object(updater,'command_json',return_value={'state':'succeeded','operation_id':action['operation_id'],'running_build_id':action['build_id']}):
