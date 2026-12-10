@@ -130,7 +130,7 @@ class CodexGuardTests(unittest.TestCase):
         ledger["rate_limit"] = {"retry_at": time.time() + 60, "retry_after": 60}
         path.write_text(json.dumps(ledger))
         result = self.run_hook("mino_pre_tool_use.py", payload)
-        self.assertIn("rate-limit cooldown", result.stdout)
+        self.assertIn("MCP cooldown", result.stdout)
         self.assertEqual(self.ledger()["agent_dispatches"], unknown)
 
     def test_blocked_turn_can_recover_original_run_via_gateway(self) -> None:
@@ -168,6 +168,7 @@ class CodexGuardTests(unittest.TestCase):
         self.assertIn("real-client-session", context)
         self.assertIn("--activate-session", context)
         self.assertIn("CURRENT user request", context)
+        self.assertLess(len(context), 900)
         self.assertEqual(self.stop(session="real-client-session").stdout, "")
         self.assertFalse((self.hooks.parent / "hooks" / "mino-test-sessions").exists())
         self.assertFalse(list((self.hooks.parent / "hooks" / "mino-test-runs").glob("*.json")))

@@ -52,9 +52,10 @@ def handle(payload: dict, session_id: str) -> int:
         if isinstance(tool_input, dict):
             state.sync_reconfigured_profile(session_id, tool_input, payload.get("tool_response"))
         return 0
-    if tool_name in {"mcp__mino__task_wait", "mcp__mino__task_snapshot"}:
+    if tool_name in {"mcp__mino__case_run", "mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__task_get"}:
         view = state.find_task_view(payload.get("tool_response"))
-        if view is not None and isinstance(tool_input, dict) and view["task_id"] == tool_input.get("task_id"):
+        if view is not None and isinstance(tool_input, dict) and (
+                tool_name == "mcp__mino__case_run" or view["task_id"] == tool_input.get("task_id")):
             timeout = tool_input.get("timeout_sec", 20)
             waited = (tool_name == "mcp__mino__task_wait" and type(timeout) in (int, float)
                       and timeout >= 5 and tool_input.get("after_version") == view["version"])

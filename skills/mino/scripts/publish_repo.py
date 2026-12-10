@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -19,19 +21,75 @@ class PublishError(RuntimeError):
     pass
 
 
-def run(repo, args, *, timeout=120):
+def run(repo, args, *, timeout=120, env=None):
     try:
-        result = subprocess.run(args, cwd=repo, capture_output=True, timeout=timeout)
+        result = subprocess.run(args, cwd=repo, capture_output=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise PublishError('command_unavailable_or_timed_out') from exc
     return result
 
 
-def git(repo, *args, check=True):
-    result = run(repo, ['git', '--literal-pathspecs', *args])
+def git(repo, *args, check=True, env=None):
+    result = run(repo, ['git', '--literal-pathspecs', *args], env=env)
     if check and result.returncode:
         raise PublishError('git_' + args[0] + '_failed')
     return result.stdout
+
+
+@contextmanager
+def repository_lock(common_dir):
+    lock = common_dir / 'mino-publish.lock'
+    with lock.open('a+b') as handle:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                if os.fstat(handle.fileno()).st_size == 0:
+                    handle.write(b'\0')
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise PublishError('repository_publish_already_in_progress') from exc
+        yield
+
+
+@contextmanager
+def private_index(repo):
+    """Git hooks see the candidate index; other Git writers honor index.lock."""
+    index = repo / os.fsdecode(git(repo, 'rev-parse', '--git-path', 'index').rstrip(b'\n'))
+    lock = index.with_name(index.name + '.lock')
+    try:
+        handle = lock.open('xb')
+    except FileExistsError as exc:
+        raise PublishError('repository_index_locked') from exc
+    promoted = False
+    try:
+        with tempfile.TemporaryDirectory(prefix='.mino-index-', dir=index.parent) as directory:
+            candidate = Path(directory) / 'index'
+            if index.exists():
+                # Git detects same-timestamp worktree edits using index mtime.
+                shutil.copy2(index, candidate)
+
+            def promote():
+                nonlocal promoted
+                with candidate.open('rb') as source:
+                    shutil.copyfileobj(source, handle)
+                handle.flush()
+                stamp = candidate.stat()
+                os.utime(lock, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                os.fsync(handle.fileno())
+                handle.close()
+                os.replace(lock, index)
+                promoted = True
+
+            yield {**os.environ, 'GIT_INDEX_FILE': str(candidate)}, promote
+    finally:
+        handle.close()
+        if not promoted:
+            lock.unlink(missing_ok=True)
 
 
 def paths_from(value):
@@ -68,9 +126,15 @@ def selected_snapshot(repo, paths, *, allow_missing=()):
 def publish(repo, paths, expected_head, message, *, remote='origin', recovery_reason=''):
     repo = Path(repo).resolve()
     paths = paths_from(paths)
-    receipt = {'ok': False, 'published': False, 'formal_ready': False, 'repo': str(repo), 'paths': paths}
     if Path(git(repo, 'rev-parse', '--show-toplevel').decode().strip()).resolve() != repo:
         raise PublishError('repository_root_required')
+    common_dir = repo / os.fsdecode(git(repo, 'rev-parse', '--git-common-dir').rstrip(b'\n'))
+    with repository_lock(common_dir):
+        return _publish_locked(repo, paths, expected_head, message, remote, recovery_reason)
+
+
+def _publish_locked(repo, paths, expected_head, message, remote, recovery_reason):
+    receipt = {'ok': False, 'published': False, 'formal_ready': False, 'repo': str(repo), 'paths': paths}
     head = git(repo, 'rev-parse', 'HEAD').decode().strip()
     if head != expected_head:
         raise PublishError('head_changed_before_publish')
@@ -110,20 +174,32 @@ def publish(repo, paths, expected_head, message, *, remote='origin', recovery_re
                    recovery_reason=recovery_reason or None)
     if check.returncode and not recovery_reason:
         return {**receipt, 'reason_code': 'static_check_failed_no_commit_or_push'}
-    if git(repo, 'rev-parse', 'HEAD').decode().strip() != head or git(repo, 'diff', '--cached', '--name-only', '-z'):
-        raise PublishError('repository_changed_during_check')
-    if selected_snapshot(repo, paths, allow_missing={p for p, h in original.items() if h is None}) != original:
-        raise PublishError('selected_files_changed_during_check')
-    git(repo, 'add', '--', *paths)
-    staged = set(git(repo, 'diff', '--cached', '--name-only', '-z').decode().strip('\0').split('\0')) - {''}
-    if staged - set(paths):
-        raise PublishError('unexpected_staged_paths_preserved')
-    if selected_snapshot(repo, paths, allow_missing={p for p, h in original.items() if h is None}) != original:
-        raise PublishError('selected_files_changed_during_stage')
-    if staged:
-        prefix = 'WIP recovery (NOT VERIFIED): ' if recovery_reason else ''
-        git(repo, 'commit', '-m', prefix + message)
-    commit = git(repo, 'rev-parse', 'HEAD').decode().strip()
+    allowed_missing = {p for p, h in original.items() if h is None}
+    with private_index(repo) as (env, promote):
+        if (git(repo, 'rev-parse', 'HEAD').decode().strip() != head
+                or git(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD').decode().strip() != branch
+                or git(repo, 'diff', '--cached', '--name-only', '-z', env=env)):
+            raise PublishError('repository_changed_during_check')
+        if selected_snapshot(repo, paths, allow_missing=allowed_missing) != original:
+            raise PublishError('selected_files_changed_during_check')
+        git(repo, 'add', '--', *paths, env=env)
+        staged = set(git(repo, 'diff', '--cached', '--name-only', '-z', env=env).decode().strip('\0').split('\0')) - {''}
+        if staged - set(paths):
+            raise PublishError('unexpected_staged_paths_preserved')
+        if selected_snapshot(repo, paths, allow_missing=allowed_missing) != original:
+            raise PublishError('selected_files_changed_during_stage')
+        if staged:
+            prefix = 'WIP recovery (NOT VERIFIED): ' if recovery_reason else ''
+            try:
+                git(repo, 'commit', '-m', prefix + message, env=env)
+            except PublishError:
+                # A timed-out post-commit hook may have run after Git moved HEAD.
+                if git(repo, 'rev-parse', 'HEAD').decode().strip() != head and not git(
+                        repo, 'diff', '--cached', '--name-only', '-z', env=env):
+                    promote()
+                raise
+            promote()
+        commit = git(repo, 'rev-parse', 'HEAD').decode().strip()
     receipt.update(commit=commit, committed=bool(staged), static_ready=check.returncode == 0 and not recovery_reason,
                    formal_ready=False, file_hashes=original)
     if staged:
@@ -135,7 +211,7 @@ def publish(repo, paths, expected_head, message, *, remote='origin', recovery_re
         if digest is None and content.returncode == 0 or digest is not None and (content.returncode or hashlib.sha256(content.stdout).hexdigest() != digest):
             return {**receipt, 'reason_code': 'commit_content_mismatch_no_push'}
     try:
-        pushed = run(repo, ['git', 'push', '--set-upstream', remote, f'HEAD:refs/heads/{branch}'])
+        pushed = run(repo, ['git', 'push', remote, f'{commit}:refs/heads/{branch}'])
         push_state = 'accepted' if pushed.returncode == 0 else 'failed'
     except PublishError:
         push_state = 'unknown'
@@ -149,6 +225,11 @@ def publish(repo, paths, expected_head, message, *, remote='origin', recovery_re
     if remote_head != commit:
         reason = 'push_failed_local_commit_retained' if push_state == 'failed' else 'push_outcome_unknown_remote_unconfirmed' if push_state == 'unknown' else 'remote_commit_not_confirmed'
         return {**receipt, 'reason_code': reason}
+    # A commit-SHA refspec cannot set upstream during push.
+    if not (branch == git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').decode().strip()
+            and commit == git(repo, 'rev-parse', 'HEAD').decode().strip()):
+        return {**receipt, 'published': True, 'reason_code': 'workspace_changed_after_publish'}
+    git(repo, 'branch', '--set-upstream-to', f'{remote}/{branch}', '--', branch, check=False)
     if git(repo, 'rev-parse', 'HEAD').decode().strip() != commit or selected_snapshot(repo, paths, allow_missing={p for p, h in original.items() if h is None}) != original:
         return {**receipt, 'published': True, 'reason_code': 'workspace_changed_after_publish'}
     return {**receipt, 'ok': True, 'published': True, 'reason_code': 'recovery_published_not_verified' if recovery_reason else 'published'}

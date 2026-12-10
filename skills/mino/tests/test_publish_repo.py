@@ -87,6 +87,24 @@ class PublishTests(unittest.TestCase):
             self.do_publish()
         self.assertEqual(self.command(self.repo, 'git', 'diff', '--cached', '--name-only').strip(), 'case.py')
 
+    def test_repository_lock_rejects_parallel_publish_without_touching_index(self):
+        with publish_repo.repository_lock(self.repo / '.git'):
+            with self.assertRaisesRegex(PublishError, 'repository_publish_already_in_progress'):
+                self.do_publish()
+        self.assertEqual(self.command(self.repo, 'git', 'rev-parse', 'HEAD').strip(), self.head)
+        self.assertEqual(self.command(self.repo, 'git', 'diff', '--cached', '--name-only'), '')
+
+    def test_failed_commit_hook_keeps_real_index_clean_and_releases_lock(self):
+        hook = self.repo / '.git' / 'hooks' / 'pre-commit'
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        with self.assertRaisesRegex(PublishError, 'git_commit_failed'):
+            self.do_publish()
+        self.assertEqual(self.command(self.repo, 'git', 'rev-parse', 'HEAD').strip(), self.head)
+        self.assertEqual(self.command(self.repo, 'git', 'diff', '--cached', '--name-only'), '')
+        hook.unlink()
+        self.assertTrue(self.do_publish()['published'])
+
     def test_head_change_and_unsafe_paths(self):
         with self.assertRaisesRegex(PublishError, 'head_changed'):
             publish(self.repo, ['case.py'], 'wrong', 'message')

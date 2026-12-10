@@ -284,6 +284,11 @@ class SelfUpdateTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 with updater.maintenance_lock(self.base/'update.lock'):pass
 
+    def test_direct_maintenance_call_obeys_receipt_lock(self):
+        with updater.maintenance_lock(self.receipt.with_name('self-update.lock')):
+            with self.assertRaises(OSError):
+                updater.run_maintenance(self.snapshot, self.approved, self.receipt)
+
     def test_installed_version_advancing_after_preflight_is_not_downgraded(self):
         for root in self.roots:(root/'VERSION').write_text('0.1.60')
         with patch.object(updater.install_skills,'_clone_repository',return_value=self.source), patch.object(updater.install_skills,'install_from_source') as install:

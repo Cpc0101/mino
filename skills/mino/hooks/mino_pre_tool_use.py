@@ -43,8 +43,8 @@ LOCAL_TOOLS = {"exec", "exec_command", "shell_command", "shell", "bash", "read",
 LOCAL_BOUNDARIES = (
     re.compile(r"(?:\.mino(?:/|\b)|\.local/share/mino/nexus|\bmino\.db\b)"),
     re.compile(r"\.codex/(?:auth\.json|[^\s\"']*\.sqlite(?:3)?|sessions(?:/|\b)|history(?:\.|/|\b))"),
-    re.compile(r"https?://(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|\[::1\])"),
-    re.compile(r"https?://[^\s\"']*:8443(?:/|\b)|\b50104\b"),
+    re.compile(r"https?://(?:localhost(?:\.localdomain)?|127\.|\[::1\])(?::\d+)?(?:/|\b)"),
+    re.compile(r"https?://[^\s\"']*:(?:8443|50104)(?:/|\b)"),
     re.compile(r"\b(?:ps|lsof|netstat)\b[^\n]*\bnexus\b"),
     re.compile(r"\b(?:curl|wget|httpx|requests|urllib|fetch)\b[\s\S]*https?://nexus\.minocc\.top/(?:mcp|\.well-known)(?:/|\b)"),
 )
@@ -183,10 +183,11 @@ def handle(payload: dict) -> int:
     if tool_name.startswith("mcp__mino__") and time.time() < rate.get("retry_at", 0):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
             "permissionDecision": "deny", "permissionDecisionReason":
-            "Mino rate-limit cooldown: wait " + str(round(rate["retry_at"] - time.time(), 3))
+            "Mino MCP cooldown (" + str(rate.get("reason_code", "rate_limited")) + "): wait "
+            + str(round(rate["retry_at"] - time.time(), 3))
             + " seconds (retry_after=" + str(rate.get("retry_after"))
             + "). Use a local wait; do not blindly retry or replay writes. "
-            + ("Sustained 429: deliver a non-final blocked receipt with original IDs." if rate.get("blocked") else "")}}, ensure_ascii=False))
+            + ("Sustained rejection: deliver a non-final blocked receipt with original IDs." if rate.get("blocked") else "")}}, ensure_ascii=False))
         return 0
     checkpoint_open = ledger.get("stop_checkpoint", {}).get("status") in {"requested", "unconfirmed", "confirmed"}
     hard_blocked = bool(ledger.get("blocked") or ledger.get("paused") or ledger.get("external_blocked")
@@ -204,6 +205,11 @@ def handle(payload: dict) -> int:
     }
     unknown_note = continuation.agent_unknown_write_note(ledger, payload)
     if tool_name in continuation.DISPATCH_TOOLS:
+        args = payload.get("tool_input")
+        if not unknown_note and not continuation.valid_dispatch_id(
+                args.get("client_request_id") if isinstance(args, dict) else None):
+            unknown_note = ("Mino execution dispatch requires a stable client_request_id before sending. "
+                            "Retain it for read-only admission recovery; do not replay an unknown write.")
         dispatches = ledger.get("agent_dispatches", [])
         if len(dispatches) >= 32 and not any(
                 row.get("state") in {"terminal", "rejected"} for row in dispatches):

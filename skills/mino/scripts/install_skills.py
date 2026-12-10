@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -12,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+from maintenance_lock import file_lock
 
 DEFAULT_REPO = "https://github.com/Cpc0101/mino.git"
 SEMVER = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
@@ -109,14 +112,11 @@ def _commit_path(staged: Path, target: Path, backup: Path, committed: list[tuple
     if had_previous:
         backup.parent.mkdir(parents=True, exist_ok=True)
         os.replace(target, backup)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(staged, target)
-    except Exception:
-        if had_previous and _path_exists(backup):
-            os.replace(backup, target)
-        raise
+    # Register the backup before replacing the target so rollback still knows
+    # where the original lives if the staged rename fails.
     committed.append((target, backup, had_previous))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(staged, target)
 
 
 def _rollback(committed: list[tuple[Path, Path, bool]]) -> list[str]:
@@ -131,10 +131,66 @@ def _rollback(committed: list[tuple[Path, Path, bool]]) -> list[str]:
     return errors
 
 
+def _version_precedence(value: str) -> tuple[tuple[int, int, int], tuple[tuple[int, Any], ...] | None] | None:
+    match = re.fullmatch(
+        r"[vV]?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+        r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
+        str(value or "").strip(),
+    )
+    if not match:
+        return None
+    prerelease = match.group(4)
+    identifiers: tuple[tuple[int, Any], ...] | None = None
+    if prerelease:
+        parsed: list[tuple[int, Any]] = []
+        for identifier in prerelease.split("."):
+            if identifier.isdigit():
+                if len(identifier) > 1 and identifier.startswith("0"):
+                    return None
+                parsed.append((0, int(identifier)))
+            else:
+                parsed.append((1, identifier))
+        identifiers = tuple(parsed)
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3))), identifiers
+
+
+def _is_newer(candidate: str, current: str) -> bool:
+    candidate_order = _version_precedence(candidate)
+    current_order = _version_precedence(current)
+    if candidate_order is None or current_order is None:
+        return False
+    candidate_core, candidate_pre = candidate_order
+    current_core, current_pre = current_order
+    if candidate_core != current_core:
+        return candidate_core > current_core
+    if candidate_pre is None:
+        return current_pre is not None
+    if current_pre is None:
+        return False
+    for left, right in zip(candidate_pre, current_pre):
+        if left != right:
+            return left > right
+    return len(candidate_pre) > len(current_pre)
+
+
+def _install_lock_path(root: Path) -> Path:
+    canonical = Path(os.path.realpath(root))
+    digest = hashlib.sha256(os.path.normcase(str(canonical)).encode()).hexdigest()[:16]
+    return canonical.parent / f".{canonical.name}.mino-install-{digest}.lock"
+
+
 def install_from_source(source: Path, root: Path, expected_version: str = "") -> dict[str, Any]:
-    """从已检出的 Mino 源目录安装，成功后返回结构化结果。"""
+    """Install one release under a root-scoped cross-process transaction lock."""
     source = source.expanduser().resolve(strict=True)
     root = root.expanduser().absolute()
+    if root.is_symlink():
+        raise InstallError(f"技能根目录是软链，拒绝继续安装: {root}")
+    root = Path(os.path.realpath(root))
+    with file_lock(_install_lock_path(root)):
+        return _install_locked(source, root, expected_version)
+
+
+def _install_locked(source: Path, root: Path, expected_version: str) -> dict[str, Any]:
     if root.is_symlink():
         raise InstallError(f"技能根目录是软链，拒绝继续安装: {root}")
 
@@ -144,6 +200,13 @@ def install_from_source(source: Path, root: Path, expected_version: str = "") ->
     expected = str(expected_version or "").strip().lstrip("vV")
     if expected and (not _is_semver(expected) or version != expected):
         raise InstallError(f"安装源版本 {version} 与期望版本 {expected or '<empty>'} 不一致")
+
+    version_path = root / "VERSION"
+    if version_path.is_symlink():
+        raise InstallError(f"已安装版本标记是软链，拒绝继续安装: {version_path}")
+    current = _read_version(root) if version_path.is_file() else ""
+    if current and _is_newer(current, version):
+        raise InstallError(f"拒绝并发降级：已安装版本 {current} 高于候选版本 {version}")
 
     names = _skill_names(source)
     root.parent.mkdir(parents=True, exist_ok=True)

@@ -144,6 +144,19 @@ class AgentContextTests(unittest.TestCase):
                 ("mcp__mino__debug_case_execute", {**args, "session_id": "independent"})):
             self.assertNotEqual(self.pre(tool, params).get("permissionDecision"), "deny")
 
+    def test_parallel_formal_dispatches_are_fenced_by_request_and_case_scope(self):
+        self.hook("mcp__mino__case_run", {"agent_task_id": "owner", "client_request_id": "run-a",
+                  "script_targets": [{"requirement_id": "REQ-1", "case_ids": ["CASE-1"]}]}, None)
+        missing_id = self.pre("mcp__mino__case_run", {"script_targets": []})
+        self.assertEqual(missing_id["permissionDecision"], "deny")
+        self.assertIn("client_request_id", missing_id["permissionDecisionReason"])
+        disjoint = self.pre("mcp__mino__case_run", {"client_request_id": "run-b",
+                  "script_targets": [{"requirement_id": "REQ-1", "case_ids": ["CASE-2"]}]})
+        self.assertNotEqual(disjoint.get("permissionDecision"), "deny")
+        overlap = self.pre("mcp__mino__case_run", {"client_request_id": "run-c",
+                  "script_targets": [{"requirement_id": "REQ-1", "case_ids": ["CASE-1"]}]})
+        self.assertEqual(overlap["permissionDecision"], "deny")
+
     def test_debug_unknown_resolves_only_matching_command_and_preserves_terminal(self):
         args = {"session_id": "debug-1", "client_request_id": "original"}
         self.hook("mcp__mino__debug_case_execute", args, {"error": "transport_timeout"})
@@ -273,6 +286,42 @@ class AgentContextTests(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text())['rate_limit']['retry_after'], 2)
         self.hook('mcp__mino__cli_query', {}, {'ok': True, 'data': {'complete': True}})
         self.assertNotIn('rate_limit', json.loads(self.path.read_text()))
+
+    def test_pre_dispatch_rejection_releases_only_confirmed_write_and_auth_cooldown(self):
+        response = {"isError": True, "content": [{"type": "text", "text": json.dumps({
+            "ok": False, "reason_code": "mcp_auth_unavailable", "operation_started": False,
+            "retry_after": 9})}]}
+        self.hook("mcp__mino__case_run", {"agent_task_id": "owner", "client_request_id": "auth-retry"}, response)
+        ledger = json.loads(self.path.read_text())
+        row = ledger["agent_dispatches"][0]
+        self.assertEqual(row["state"], "rejected")
+        self.assertEqual(row["rejection_code"], "mcp_auth_unavailable")
+        self.assertEqual(ledger["rate_limit"]["reason_code"], "mcp_auth_unavailable")
+        self.assertEqual(ledger["rate_limit"]["retry_after"], 9)
+        self.assertEqual(self.pre("mcp__mino__case_run", {"client_request_id": "next"})["permissionDecision"], "deny")
+
+    def test_rejection_parser_requires_pre_dispatch_signal(self):
+        state = guard._STATE
+        self.assertEqual(state.dispatch_rejection({"status_code": 400}), "")
+        self.assertEqual(state.dispatch_rejection({"status_code": 503, "operation_started": False}),
+                         "operation_not_started")
+        self.assertEqual(state.dispatch_rejection({"code": "tool_schema_changed"}), "tool_schema_changed")
+        self.assertEqual(state.dispatch_rejection({"reason_code": "mcp_overloaded"}), "mcp_overloaded")
+        self.assertEqual(state.dispatch_rejection({"operation_started": True, "code": "mcp_overloaded"}), "")
+
+    def test_direct_case_run_task_view_starts_wait_watchdog(self):
+        self.hook("mcp__mino__case_run", {"agent_task_id": "owner", "client_request_id": "direct-run"},
+                  {"ok": True, "data": {"task_id": "run-direct", "version": "v1",
+                                          "execution_pending": True}})
+        self.hook("mcp__mino__task_wait", {"task_id": "run-direct", "after_version": "v1",
+                                            "timeout_sec": 10},
+                  {"ok": True, "data": {"task_id": "run-direct", "version": "v1",
+                                          "execution_pending": True, "wait_timed_out": True}})
+        ledger = json.loads(self.path.read_text())
+        self.assertEqual(ledger["waiting_task_id"], "run-direct")
+        self.assertEqual(ledger["waiting_poll_timed_out"], "run-direct")
+        self.assertTrue(guard._STATE.waiting_stalled(
+            {**ledger, "last_agent_progress_at": time.time() - 301}, time.time()))
 
     def test_exact_next_tool_in_checkpoint_is_preserved(self):
         data = {**self.data(), 'next_tool': {'tool': 'quality_document_get', 'arguments': {'revision_id': 'dr'}}}

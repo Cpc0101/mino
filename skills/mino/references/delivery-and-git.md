@@ -18,6 +18,7 @@ After compaction/resume/long local work, recover original agent_task_get/coverag
 Each pages/flows/tests/config batch—including one repair—requires checks/selective commit/push/full remote SHA verification within the requested script-delivery scope, not deferred accumulation.
 
 1. Record actual absolute repository/branch/HEAD/origin/existing dirty and staged changes before editing. Publish only owned changes; separate other edits even in shared files. No git add . or overwrites.
+   Concurrent authors should use separate Git worktrees on separate branches. Publication serializes per repository; a failed staging or commit attempt leaves the real index unchanged.
 2. Inventory new dependencies/full source. Keep credentials/screenshots/raw networks/one-time probes outside Git. Verify reusable material provenance; never delete user artifacts.
 3. mino-scout check --require-cases . must succeed; static success is not business PASS.
 4. Review each diff; create repository-relative paths JSON and use installed scripts/publish_repo.py. It constructs an external HEAD+selected-files candidate tree, checks it independently from unrelated dirty files, rejects staged changes/HEAD drift/invalid paths/common secrets/check failures/files changed during checking, verifies committed hashes/scope, pushes non-force, then verifies ls-remote SHA. static_ready means batch static admission; formal_ready stays false.

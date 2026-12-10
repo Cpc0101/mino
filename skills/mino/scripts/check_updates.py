@@ -633,31 +633,50 @@ def main(argv: list[str] | None = None) -> int:
 def get_checks(timeout: float, session_id: str | None = None, refresh: bool = False,
                session_cache_dir: Path | None = None) -> dict:
     if not session_id:
-        out = run_checks(timeout)
-    else:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hooks'))
-        import mino_continuation as state
-        base = session_cache_dir or Path(os.environ.get('CODEX_HOME') or str(Path.home() / '.codex')) / 'hooks'
-        with state.session_transaction(session_id, base):
-            path = state.session_checks_path(session_id, base)
-            checks = state.read_json(path)
-            fingerprint = local_fingerprint(base)
-            previous = checks.get('preflight') if checks.get('session_id') == session_id else None
-            if (not refresh and isinstance(previous, dict)
-                    and previous.get('fingerprint') == fingerprint
-                    and isinstance(previous.get('result'), dict)
-                    and previous['result'].get('check_complete') is True):
-                out = {**previous['result'], 'cache_hit': True}
-            else:
-                out = run_checks(timeout)
-                if checks.get('session_id') != session_id:
-                    checks = {'session_id': session_id, 'completed': {}}
-                checks.pop('preflight', None)
-                checks.setdefault('completed', {}).pop('startup:preflight', None)
-                if out.get('check_complete') is True:
-                    checks['preflight'] = {'fingerprint': local_fingerprint(base), 'result': out}
-                    checks['completed']['startup:preflight'] = {'checked_at': out['checked_at'], 'fingerprint': local_fingerprint(base)}
-                state.atomic_write(path, checks)
+        return run_checks(timeout)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hooks'))
+    import mino_continuation as state
+    base = session_cache_dir or Path(os.environ.get('CODEX_HOME') or str(Path.home() / '.codex')) / 'hooks'
+    path = state.session_checks_path(session_id, base)
+    fingerprint = local_fingerprint(base)
+
+    def preflight(checks):
+        return checks.get('preflight') if checks.get('session_id') == session_id else None
+
+    def cached(row, expected):
+        if (isinstance(row, dict) and row.get('fingerprint') == expected
+                and isinstance(row.get('result'), dict) and row['result'].get('check_complete') is True):
+            return {**row['result'], 'cache_hit': True}
+        return None
+
+    previous = preflight(state.read_json(path))
+    hit = cached(previous, fingerprint)
+    if hit is not None and not refresh:
+        return hit
+
+    # Hook transactions must never wait for a network request or a Scout subprocess.
+    out = run_checks(timeout)
+    with state.session_transaction(session_id, base):
+        checks = state.read_json(path)
+        current = preflight(checks)
+        current_fingerprint = local_fingerprint(base)
+        if current != previous:
+            hit = cached(current, current_fingerprint)
+            if hit is not None:
+                return hit
+        if fingerprint != current_fingerprint:
+            return {**out, 'check_complete': False, 'overall_state': 'unknown',
+                    'unknown_checks': [*out.get('unknown_checks', []), 'installation_changed_during_check'],
+                    'update_available': False, 'needs_update': [], 'consent_required': False, 'consent_actions': []}
+        if checks.get('session_id') != session_id:
+            checks = {'session_id': session_id, 'completed': {}}
+        checks.pop('preflight', None)
+        completed = checks.setdefault('completed', {})
+        completed.pop('startup:preflight', None)
+        if out.get('check_complete') is True:
+            checks['preflight'] = {'fingerprint': fingerprint, 'result': out}
+            completed['startup:preflight'] = {'checked_at': out['checked_at'], 'fingerprint': fingerprint}
+        state.atomic_write(path, checks)
     return out
 
 

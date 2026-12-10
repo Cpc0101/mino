@@ -121,6 +121,11 @@ def handle(client: str, raw: dict) -> dict:
     event = value.get('hook_event_name')
     if state.session_key(session) is None:
         return response(client, event, {})
+    if event == 'UserPromptSubmit':
+        try:
+            state.prune_hook_state()
+        except (OSError, ValueError) as exc:
+            state.log_hook_error('Native', exc, stage='prune_state')
     with state.session_transaction(session):
         record_path = client_record(session)
         record = state.read_json(record_path)

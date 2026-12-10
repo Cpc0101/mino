@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import json
 import math
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,28 +12,14 @@ import time
 
 import check_updates
 import install_skills
+from maintenance_lock import file_lock
 import update_policy as policy
 
 TERMINAL = {'succeeded', 'failed', 'rolled_back', 'cancelled', 'expired'}
 
 
-@contextmanager
 def maintenance_lock(path: Path):
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-    try:
-        if os.name == 'nt':
-            import msvcrt
-            if not os.fstat(fd).st_size:
-                os.write(fd, b'0')
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
-    finally:
-        os.close(fd)
+    return file_lock(path, timeout=0)
 
 
 def command_json(command: list[str], timeout: float = 180) -> dict:
@@ -170,8 +154,8 @@ def expired_recovery(previous: dict, approved: dict, schema: dict | None) -> tup
     return {'name': 'scout_update', 'arguments': arguments}, ''
 
 
-def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120,
-                    scout_update_schema: dict | None = None) -> dict:
+def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120,
+                             scout_update_schema: dict | None = None) -> dict:
     initial = policy.authorize(checks, approved)
     receipt = {'schema': 1, 'started_at': int(time.time()), 'actions': []}
     try:
@@ -295,6 +279,15 @@ def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_secon
     return receipt
 
 
+def run_maintenance(checks: dict, approved: dict, receipt_path: Path, wait_seconds: float = 120,
+                    scout_update_schema: dict | None = None, *, _lock_held: bool = False) -> dict:
+    """Serialize receipt updates for direct callers as well as the CLI."""
+    if _lock_held:
+        return _run_maintenance_locked(checks, approved, receipt_path, wait_seconds, scout_update_schema)
+    with maintenance_lock(receipt_path.with_name('self-update.lock')):
+        return _run_maintenance_locked(checks, approved, receipt_path, wait_seconds, scout_update_schema)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--policy-path', type=Path)
@@ -339,7 +332,8 @@ def main(argv=None) -> int:
                     checks = check_updates.get_checks(8, args.session_id, args.refresh)
                     result = run_maintenance(checks, policy.read_policy(path), receipt_path,
                                              min(600, max(0, args.wait_seconds)),
-                                             policy.read_document(args.scout_update_schema) if args.scout_update_schema else None)
+                                             policy.read_document(args.scout_update_schema) if args.scout_update_schema else None,
+                                             _lock_held=True)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({'state': 'unknown', 'error': str(exc)}, ensure_ascii=False))
         return 1

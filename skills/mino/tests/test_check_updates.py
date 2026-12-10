@@ -7,12 +7,15 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+HOOKS = Path(__file__).resolve().parents[1] / "hooks"
+sys.path.insert(0, str(HOOKS))
 
 import check_updates
 import install_codex_guard
@@ -138,6 +141,45 @@ class CheckUpdatesTests(unittest.TestCase):
         self.assertEqual(output["skill_latest_source"], "override")
         self.assertEqual(output["routing_policy"]["state"], "missing")
         self.assertEqual(output["codex_guard"]["state"], "missing")
+
+    def test_network_checks_do_not_hold_session_state_lock(self) -> None:
+        import mino_continuation as state
+
+        started = threading.Event()
+        release = threading.Event()
+        lock_acquired = threading.Event()
+        result = {"check_complete": True, "checked_at": 123, "overall_state": "current"}
+
+        def slow_checks(timeout):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release mocked checks")
+            return result
+
+        def check():
+            return check_updates.get_checks(1, "slow-session", session_cache_dir=self.base)
+
+        def acquire_state_lock():
+            with state.session_transaction("slow-session", self.base):
+                lock_acquired.set()
+
+        with mock.patch.object(check_updates, "run_checks", side_effect=slow_checks):
+            worker = threading.Thread(target=check)
+            worker.start()
+            self.assertTrue(started.wait(1))
+            lock_worker = threading.Thread(target=acquire_state_lock)
+            lock_worker.start()
+            try:
+                self.assertTrue(lock_acquired.wait(1), "slow network check held the session file lock")
+            finally:
+                release.set()
+            worker.join(3)
+            lock_worker.join(3)
+            self.assertFalse(worker.is_alive())
+            self.assertFalse(lock_worker.is_alive())
+        cached = check_updates.get_checks(1, "slow-session", session_cache_dir=self.base)
+        self.assertTrue(cached["cache_hit"])
+        self.assertEqual(cached["checked_at"], 123)
 
     def test_only_routing_change_reports_action_required(self) -> None:
         skills_root = self.base / "skills"

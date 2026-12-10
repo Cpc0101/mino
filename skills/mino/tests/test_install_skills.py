@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import sys
+import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -100,6 +103,81 @@ class InstallSkillsTests(unittest.TestCase):
 
         self.assertEqual((existing / "SKILL.md").read_text(encoding="utf-8"), "old\n")
         self.assertFalse((self.root / "update-skills").exists())
+
+    def test_concurrent_release_installers_cannot_downgrade_newer_version(self) -> None:
+        newer, older = self.base / "newer", self.base / "older"
+        import shutil
+
+        shutil.copytree(self.source, newer)
+        shutil.copytree(self.source, older)
+        (newer / "VERSION").write_text("0.1.20\n", encoding="utf-8")
+        (older / "VERSION").write_text("0.1.19\n", encoding="utf-8")
+        start = threading.Barrier(3)
+        errors: list[Exception] = []
+
+        def install(source: Path) -> None:
+            start.wait()
+            try:
+                install_skills.install_from_source(source, self.root)
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=install, args=(source,)) for source in (newer, older)]
+        for worker in workers:
+            worker.start()
+        start.wait()
+        for worker in workers:
+            worker.join(5)
+
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8").strip(), "0.1.20")
+        self.assertTrue(all(isinstance(error, install_skills.InstallError) for error in errors))
+
+    def test_installer_lock_serializes_other_processes(self) -> None:
+        lock_path = install_skills._install_lock_path(self.root)
+        code = "\n".join((
+            "import sys, time",
+            "sys.path.insert(0, sys.argv[1])",
+            "from maintenance_lock import file_lock",
+            "from pathlib import Path",
+            "with file_lock(Path(sys.argv[2])):",
+            "    print('locked', flush=True)",
+            "    time.sleep(.4)",
+        ))
+        child = subprocess.Popen(
+            [sys.executable, "-c", code, str(SCRIPTS), str(lock_path)],
+            stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            self.assertEqual(child.stdout.readline().strip(), "locked")
+            started = time.monotonic()
+            with install_skills.file_lock(lock_path, timeout=2):
+                waited = time.monotonic() - started
+            self.assertGreaterEqual(waited, 0.25)
+        finally:
+            child.wait(timeout=3)
+        self.assertEqual(child.returncode, 0)
+
+    def test_failed_commit_restores_backup_via_outer_rollback(self) -> None:
+        existing = self.root / "mino"
+        existing.mkdir(parents=True)
+        original = existing / "SKILL.md"
+        original.write_text("preserve me\n", encoding="utf-8")
+        real_replace = install_skills.os.replace
+        failed = False
+
+        def fail_staged_once(source, target):
+            nonlocal failed
+            if not failed and Path(source).name == "mino" and ".mino-install-" in str(source):
+                failed = True
+                raise OSError("simulated staged rename failure")
+            return real_replace(source, target)
+
+        with mock.patch.object(install_skills.os, "replace", side_effect=fail_staged_once):
+            with self.assertRaises(install_skills.InstallError):
+                install_skills.install_from_source(self.source, self.root)
+
+        self.assertEqual(original.read_text(encoding="utf-8"), "preserve me\n")
 
 
 if __name__ == "__main__":

@@ -28,6 +28,12 @@ MAX_CHECKPOINT_MESSAGE_CHARS = 262144
 MAX_CHECKPOINT_CORRECTIONS = 2
 STARTUP_NOTICE_SECONDS = 120
 NO_PROGRESS_SECONDS = 300
+STATE_PRUNE_INTERVAL_SECONDS = 86400
+STATE_CACHE_RETENTION_SECONDS = 30 * 86400
+STATE_LEDGER_RETENTION_SECONDS = 90 * 86400
+STATE_PRUNE_MAX_FILES = 256
+SCRIPT_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+STATE_KEY_FILE = re.compile(r"^([a-f0-9]{64})(?:\.checks)?\.json$")
 TURN_DIR_NAME = "mino-turn-timing"
 MAX_TURN_TOOL_KINDS = 48
 SETUP_TOOL_NAMES = {"mcp__mino__tool_search", "mcp__mino__agent_guide"}
@@ -46,6 +52,14 @@ def session_transaction(session_id: str, base: Path | None = None):
     key = session_key(session_id)
     if key is None:
         raise ValueError("Invalid session_id")
+    with _key_transaction(key, base):
+        yield
+
+
+@contextmanager
+def _key_transaction(key: str, base: Path | None = None):
+    if not re.fullmatch(r"[a-f0-9]{64}", key):
+        raise ValueError("Invalid state key")
     path = (base or hooks_dir()) / "mino-test-runs" / f"{key}.lock"
     identity = str(path.resolve())
     with _LOCKS_GUARD:
@@ -74,6 +88,95 @@ def session_transaction(session_id: str, base: Path | None = None):
                 _HELD_LOCKS.paths = held
         finally:
             os.close(fd)
+
+
+def _ledger_is_prunable(ledger: dict) -> bool:
+    rate_limit = ledger.get("rate_limit", {})
+    if not isinstance(rate_limit, dict):
+        return False
+    if (not ledger or ledger.get("terminal") is not True or ledger.get("required") is not False
+            or ledger.get("report_pending") is True or ledger.get("startup_pending") is True
+            or ledger.get("awaiting_classification") is True or ledger.get("blocked") is True
+            or ledger.get("paused") is True or ledger.get("external_blocked") is True
+            or ledger.get("unresolved_writes") or ledger.get("unknown_writes")
+            or ledger.get("agent_dispatch_capacity_exhausted")
+            or rate_limit.get("blocked")):
+        return False
+    dispatches = ledger.get("agent_dispatches", [])
+    return (isinstance(dispatches, list)
+            and all(isinstance(row, dict) and row.get("state") in {"terminal", "rejected"}
+                    for row in dispatches))
+
+
+def prune_hook_state(base: Path | None = None, *, now: float | None = None,
+                     force: bool = False, max_files: int = STATE_PRUNE_MAX_FILES) -> int:
+    """Prune only expired managed caches and old, fully delivered ledgers."""
+    root = (base or hooks_dir()).resolve()
+    now = time.time() if now is None else float(now)
+    runs = root / "mino-test-runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    gc_key = hashlib.sha256(b"mino-hook-state-maintenance").hexdigest()
+    removed = 0
+    with _key_transaction(gc_key, root):
+        stamp = root / ".mino-state-prune.json"
+        previous = read_json(stamp)
+        last_run = previous.get("last_run_at", 0)
+        if not force and type(last_run) in (int, float) and now - last_run < STATE_PRUNE_INTERVAL_SECONDS:
+            return 0
+        budget = max(1, min(int(max_files), 4096))
+        for dirname, retention in ((TURN_DIR_NAME, STATE_CACHE_RETENTION_SECONDS),
+                                   ("mino-test-runs", STATE_CACHE_RETENTION_SECONDS),
+                                   ("mino-test-sessions", STATE_LEDGER_RETENTION_SECONDS)):
+            directory = root / dirname
+            if not directory.is_dir():
+                continue
+            try:
+                entries = sorted(directory.iterdir(), key=lambda path: path.stat().st_mtime)
+            except OSError:
+                continue
+            for path in entries:
+                if budget <= 0:
+                    break
+                match = STATE_KEY_FILE.fullmatch(path.name)
+                if match is None or not path.is_file() or path.is_symlink():
+                    continue
+                try:
+                    if now - path.stat().st_mtime < retention:
+                        continue
+                except OSError:
+                    continue
+                key = match.group(1)
+                with _key_transaction(key, root):
+                    try:
+                        if now - path.stat().st_mtime < retention:
+                            continue
+                    except OSError:
+                        continue
+                    marker = read_json(root / "mino-test-sessions" / f"{key}.json")
+                    if type(marker.get("expires_at")) in (int, float) and marker["expires_at"] > now:
+                        continue
+                    if dirname == "mino-test-runs":
+                        if path.name.endswith(".checks.json"):
+                            pass
+                        else:
+                            ledger = read_json(path)
+                            if not _ledger_is_prunable(ledger):
+                                continue
+                    elif dirname == "mino-test-sessions":
+                        expires = marker.get("expires_at")
+                        ledger_path = runs / f"{key}.json"
+                        ledger = read_json(ledger_path)
+                        if (type(expires) not in (int, float) or expires > now
+                                or (ledger_path.exists() and not _ledger_is_prunable(ledger))):
+                            continue
+                    try:
+                        path.unlink()
+                        removed += 1
+                        budget -= 1
+                    except OSError:
+                        continue
+        atomic_write(stamp, {"last_run_at": now, "removed": removed})
+    return removed
 
 
 def session_locked(function):
@@ -269,27 +372,30 @@ def record_tool_cost(session_id: str, payload: dict) -> None:
     write_ledger(session_id, ledger)
 
 
-def response_objects(value: Any, depth: int = 0):
+def response_objects(value: Any, depth: int = 0, *, response_envelope: bool = False):
     """Walk bounded envelope fields, not source text, arguments or provenance."""
     if depth > 8:
         return
     if isinstance(value, str):
         try:
-            yield from response_objects(json.loads(value), depth + 1)
+            yield from response_objects(json.loads(value), depth + 1, response_envelope=response_envelope)
         except (ValueError, RecursionError):
             pass
     elif isinstance(value, dict):
         yield value
-        for key in ("data", "result", "error", "detail", "output", "stdout", "items", "content"):
+        keys = ("data", "result", "error", "detail", "structuredContent", "content")
+        if not response_envelope:
+            keys += ("output", "stdout", "items")
+        for key in keys:
             nested = value.get(key)
             if isinstance(nested, list):
                 for item in nested[:64]:
                     if isinstance(item, dict) and item.get("type") == "text":
-                        yield from response_objects(item.get("text"), depth + 1)
+                        yield from response_objects(item.get("text"), depth + 1, response_envelope=response_envelope)
                     else:
-                        yield from response_objects(item, depth + 1)
+                        yield from response_objects(item, depth + 1, response_envelope=response_envelope)
             else:
-                yield from response_objects(nested, depth + 1)
+                yield from response_objects(nested, depth + 1, response_envelope=response_envelope)
 
 
 def cached_schemas(completed: dict, valid: list[str]) -> dict:
@@ -389,13 +495,14 @@ def record_success(session_id: str, payload: dict) -> None:
 
 def rate_limit_response(value: Any) -> dict | None:
     rows = list(response_objects(value))
+    auth_busy = any(row.get("reason_code") == "mcp_auth_unavailable" for row in rows)
     limited = any(str(row.get("status", row.get("status_code", ""))) == "429"
                   or row.get("code") in ("rate_limited", "mcp_overloaded")
                   or row.get("reason_code") in ("rate_limited", "mcp_overloaded", "figma_rate_limited")
                   for row in rows)
     if not limited:
         limited = bool(re.search(r"\b429\s+(?:Too Many Requests|TooManyRequests)\b", str(value), re.I))
-    if not limited:
+    if not limited and not auth_busy:
         return None
     waits = []
     for row in rows:
@@ -406,7 +513,8 @@ def rate_limit_response(value: Any) -> dict | None:
                     waits.append(seconds)
             except (ValueError, TypeError, OverflowError):
                 pass
-    return {"retry_after": max(waits) if waits else None, "hint_source": "server" if waits else "fallback"}
+    return {"retry_after": max(waits) if waits else None, "hint_source": "server" if waits else "fallback",
+            "reason_code": "mcp_auth_unavailable" if auth_busy else "rate_limited"}
 
 
 def record_rate_limit(session_id: str, payload: dict) -> None:
@@ -421,7 +529,7 @@ def record_rate_limit(session_id: str, payload: dict) -> None:
     if limited is not None:
         count = int(ledger.get("rate_limit", {}).get("consecutive", 0)) + 1
         wait = limited["retry_after"] or min(60, 2 ** min(count, 6))
-        ledger["rate_limit"] = {"reason_code": "rate_limited", "tool": payload["tool_name"],
+        ledger["rate_limit"] = {"reason_code": limited["reason_code"], "tool": payload["tool_name"],
             "consecutive": count, "retry_after": wait, "retry_at": time.time() + wait,
             "observed_at": time.time(), "status": "blocked" if count >= 3 else "retrying",
             "hint_source": limited["hint_source"], "blocked": count >= 3,
@@ -633,6 +741,12 @@ def agent_unknown_write_note(ledger: dict, payload: dict) -> str:
         if row.get("state") != "unknown":
             continue
         original = row.get("request", {})
+        if name == "mcp__mino__case_run" and row.get("tool") == name:
+            current = formal_selection(args)
+            prior = original.get("formal_selection")
+            if (args.get("client_request_id") != original.get("client_request_id")
+                    and current and isinstance(prior, list) and prior and set(prior).isdisjoint(current)):
+                continue
         if name == "mcp__mino__case_run" or (
                 row.get("tool") == "mcp__mino__debug_case_execute" and
                 (not original.get("session_id") or original["session_id"] == args.get("session_id"))):
@@ -677,6 +791,47 @@ def execution_receipt(value: Any, depth: int = 0, *, admission: bool = False) ->
 DISPATCH_TOOLS = {"mcp__mino__debug_case_execute", "mcp__mino__case_run"}
 
 
+def valid_dispatch_id(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 160 and all(
+        char.isalnum() or char in "_.:-" for char in value)
+
+
+def formal_selection(args: dict) -> list[str]:
+    """Hash a bounded, explicit selection; wildcard or ambiguous scope stays fenced."""
+    targets = args.get("script_targets")
+    if not isinstance(targets, list) or not 0 < len(targets) <= 256:
+        return []
+    selection = set()
+    count = 0
+    for target in targets:
+        if not isinstance(target, dict):
+            return []
+        requirement, cases = target.get("requirement_id"), target.get("case_ids")
+        if not isinstance(requirement, str) or not SCRIPT_ID.fullmatch(requirement.strip()):
+            return []
+        if not isinstance(cases, list) or not cases or count + len(cases) > 256:
+            return []
+        count += len(cases)
+        for case in cases:
+            if not isinstance(case, str) or not SCRIPT_ID.fullmatch(case.strip()):
+                return []
+            selection.add(hashlib.sha256(case.strip().encode()).hexdigest())
+    return sorted(selection)
+
+
+def dispatch_rejection(value: Any) -> str:
+    """Accept explicit pre-dispatch codes/flags, not generic HTTP or transport failure."""
+    rows = list(response_objects(value, response_envelope=True))
+    if any(row.get("operation_started") is True or row.get("operation_executed") is True for row in rows):
+        return ""
+    for row in rows:
+        code = row.get("reason_code") or row.get("code")
+        if (row.get("operation_started") is False or row.get("operation_executed") is False
+                or code in ("mcp_auth_unavailable", "mcp_overloaded", "tool_schema_changed")):
+            return str(code or "operation_not_started")[:160]
+    return ""
+
+
 def dispatch_identities(args: dict) -> dict:
     keys = ("session_id", "task_id", "client_request_id", "script_path", "from_seq",
             "after_version", "script_revision", "workspace_hash", "code_hash", "commit_sha")
@@ -684,6 +839,9 @@ def dispatch_identities(args: dict) -> dict:
                   if type(args.get(key)) in (str, int) and len(str(args[key])) <= 512}
     if isinstance(args.get("code"), str):
         identities["code_hash"] = hashlib.sha256(args["code"].encode()).hexdigest()
+    selection = formal_selection(args)
+    if selection:
+        identities["formal_selection"] = selection
     return identities
 
 
@@ -719,7 +877,7 @@ def record_dispatch_intent(session_id: str, payload: dict) -> None:
         return
     identities = dispatch_identities(args)
     request = identities.get("client_request_id")
-    if not request:
+    if not valid_dispatch_id(request):
         return
     ledger = read_ledger(session_id)
     dispatches = ledger.setdefault("agent_dispatches", [])
@@ -727,6 +885,11 @@ def record_dispatch_intent(session_id: str, payload: dict) -> None:
                      and row["request"].get("client_request_id") == request
                      and row["request"].get("session_id") == identities.get("session_id")), None)
     if previous is not None:
+        if previous["state"] == "rejected":
+            previous.update(request=identities, at=time.time(), state="unknown",
+                            workflow_id=read_json(marker_path(session_id)).get("workflow_id"))
+            previous.pop("rejection_code", None)
+            write_ledger(session_id, ledger)
         return
     if len(dispatches) >= 32:
         terminal = next((row for row in dispatches if row["state"] in {"terminal", "rejected"}), None)
@@ -763,7 +926,7 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
     dispatches = ledger.setdefault("agent_dispatches", [])
     if name in {"mcp__mino__debug_case_execute", "mcp__mino__case_run"}:
         request = identities.get("client_request_id")
-        if not request:
+        if not valid_dispatch_id(request):
             write_ledger(session_id, ledger)
             return
         previous = next((row for row in dispatches if row["tool"] == name
@@ -781,26 +944,30 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
             previous = {"tool": name, "request": identities, "at": time.time(), "state": "unknown",
                         "workflow_id": read_json(marker_path(session_id)).get("workflow_id")}
             dispatches.append(previous)
-        if receipt is not None and (any(
+        mismatch = receipt is not None and (any(
                 receipt.get(key) is not None and identities.get(key) is not None
                 and receipt[key] != identities[key] for key in ("client_request_id", "session_id")) or (
+                    name == "mcp__mino__case_run" and receipt.get("request_id") not in (None, request)) or (
                     isinstance(receipt.get("command"), dict)
-                    and receipt["command"].get("request_id") != request)):
+                    and receipt["command"].get("request_id") != request))
+        if mismatch:
             previous["receipt_mismatch"] = True
             receipt = None
         if receipt is not None:
             ledger.setdefault("first_dispatch_at", time.time())
-            if previous["state"] == "unknown":
+            if previous["state"] in {"unknown", "rejected"}:
                 previous["state"] = "accepted"
             for key in ("task_id", "session_id", "client_request_id", "version", "code_hash", "workspace_hash"):
                 if type(receipt.get(key)) in (str, int) and len(str(receipt[key])) <= 512:
                     previous.setdefault("receipt", {})[key] = receipt[key]
-            if type(receipt.get("execution_pending")) is bool:
+            if previous["state"] != "terminal" and type(receipt.get("execution_pending")) is bool:
                 previous["state"] = "waiting" if receipt["execution_pending"] else "terminal"
             if name == "mcp__mino__case_run" and previous.get("workflow_id") == ledger.get("workflow_id"):
                 observe_resource_wait(ledger, receipt)
-        # A failed transport does not prove that Scout rejected the write.
-        # Keep an unresolved request unknown until its original receipt is read.
+        elif not mismatch and previous["state"] == "unknown":
+            rejected = dispatch_rejection(payload.get("tool_response"))
+            if rejected:
+                previous.update(state="rejected", rejection_code=rejected, updated_at=time.time())
     elif name == "mcp__mino__task_admission" and receipt is not None:
         task = receipt.get("run_id")
         request = args.get("request_id")
@@ -872,6 +1039,13 @@ def observe_business_progress(ledger: dict, progress: dict) -> None:
         'last_decision_at') if k in progress}
 
 
+def waiting_stalled(ledger: dict, now: float) -> bool:
+    last = ledger.get("last_agent_progress_at", ledger.get("budget_started_at"))
+    task = ledger.get("waiting_task_id")
+    return bool(task and task == ledger.get("waiting_poll_timed_out") and ledger.get("waiting_for_task") is True
+                and type(last) in (int, float) and now - last >= NO_PROGRESS_SECONDS)
+
+
 def agent_watchdog_note(ledger: dict) -> str:
     start = ledger.get("budget_started_at")
     if type(start) not in (int, float):
@@ -891,6 +1065,9 @@ def agent_watchdog_note(ledger: dict) -> str:
     waiting = ledger.get("waiting_for_task") is True or any(
         row.get("state") == "waiting" for row in ledger.get("agent_dispatches", []))
     last = ledger.get("last_agent_progress_at", start)
+    if waiting_stalled(ledger, now):
+        return ("[Mino wait stalled] The original task has not advanced for 5 minutes. "
+                "Read its current status once and deliver a non-final waiting checkpoint; do not redispatch.")
     if not waiting and now - last >= NO_PROGRESS_SECONDS:
         return ("[Mino no-progress checkpoint] No evidence-backed Agent progress for 5 minutes. "
                 "Show actual authored/debugged/formally judged counts and the specific missing dependency. "
@@ -935,15 +1112,26 @@ def record_task_view(session_id: str, view: dict, *, waited: bool = False) -> No
         return
     ledger = read_ledger(session_id)
     original = ledger.get("waiting_task_id")
-    if not original or original != view["task_id"]:
+    if original and original != view["task_id"]:
+        return
+    if not original and not any(row.get("tool") == "mcp__mino__case_run"
+            and row.get("workflow_id") == ledger.get("workflow_id")
+            and row.get("receipt", {}).get("task_id") == view["task_id"]
+            and row.get("state") in {"accepted", "waiting", "terminal"}
+            for row in ledger.get("agent_dispatches", [])):
         return
     if ledger.get("waiting_version") != view["version"]:
         ledger["stagnant_continuations"] = 0
         ledger["last_agent_progress_at"] = time.time()
         ledger.pop("stop_checkpoint", None)
+        ledger.pop("waiting_poll_timed_out", None)
     elif waited and view.get("execution_pending") is True and view.get("wait_timed_out") is True:
-        # A completed long poll is waiting on the executor, not Agent repetition.
-        ledger["stagnant_continuations"] = 0
+        ledger["waiting_poll_timed_out"] = view["task_id"]
+        last = ledger.get("last_agent_progress_at", ledger.get("budget_started_at"))
+        if type(last) in (int, float) and time.time() - last < NO_PROGRESS_SECONDS:
+            ledger["stagnant_continuations"] = 0
+    if view.get("execution_pending") is not True:
+        ledger.pop("waiting_poll_timed_out", None)
     ledger.update(waiting_task_id=view["task_id"], waiting_version=view["version"],
                   waiting_for_task=view["execution_pending"] is True)
     observe_resource_wait(ledger, view)
@@ -1774,7 +1962,7 @@ def stop_allowed(ledger: dict) -> tuple[bool, str]:
     if ledger.get("awaiting_classification") or not marker_active(ledger.get("session_id", "")):
         return True, ""
     if ledger.get("rate_limit", {}).get("blocked"):
-        return True, "Mino sustained rate limit; deliver a non-final blocked receipt with retry_after and original IDs. Do not replay writes."
+        return True, "Mino sustained MCP cooldown; deliver a non-final blocked receipt with retry_after and original IDs. Do not replay writes."
     marker = read_json(marker_path(ledger.get("session_id", "")))
     if ledger.get('startup_pending'):
         if ledger.get('unknown_writes') or ledger.get('unresolved_writes') or ledger.get('external_blocked'):
@@ -1809,6 +1997,8 @@ def stop_allowed(ledger: dict) -> tuple[bool, str]:
         return True, "Mino selected query report sealed; deliver its visible non-final checkpoint without closing or expanding the original workflow."
     if not ledger.get("required") and not ledger.get("report_pending"):
         return True, "Mino workflow has no actionable continuation but is not delivered; provide a factual non-final capability checkpoint."
+    if waiting_stalled(ledger, time.time()):
+        return True, "Mino original execution has not advanced for 5 minutes; deliver a non-final waiting checkpoint without redispatch."
     if int(ledger.get("stagnant_continuations") or 0) >= MAX_STAGNANT_CONTINUATIONS:
         if ledger.get("waiting_for_task"):
             return True, "Mino original execution is still pending; deliver a non-final waiting checkpoint without redispatch."
