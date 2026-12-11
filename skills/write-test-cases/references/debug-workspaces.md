@@ -4,7 +4,7 @@ These procedures apply only after explicit test-authoring classification; new me
 
 ## Two workspaces
 
-Agent edits existing local authoring app project (config/tests/pages/flows). debug_case requires local Scout access, without Git checkout/reset/commit. Cross-host authoring/sync is not assumed; remote Scout runs formal cases only.
+Agent edits a managed local authoring worktree (config/tests/pages/flows) prepared via `scripts/authoring_workspace.py ensure --project-id <id> --repo-url <url> --branch <branch> --task <task_key>` (stored under `~/.mino/authoring/` as base bare repo + per-task git worktree, isolated from business repos and Scout's execution root). Users do not need to manually open a separate script-repo project window. `debug_case` binds that authoring workspace path directly without Git checkout/reset/commit. Cross-host authoring/sync is not assumed; remote Scout runs formal cases only.
 
 ```text
 <Scout configuration>/accounts/<profile>/workspaces/execution/<task_id>/

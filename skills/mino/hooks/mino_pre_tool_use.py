@@ -2,12 +2,27 @@
 """Reject Scout UI bypass and local Nexus discovery in explicit test sessions."""
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 import re
 import sys
 import time
 
-import mino_continuation as continuation
+continuation = None
+
+
+def _session_key(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip() or len(value) > 512:
+        return None
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _marker_exists(session_id: object) -> bool:
+    key = _session_key(session_id)
+    if key is None:
+        return False
+    return (Path(__file__).resolve().parent / "mino-test-sessions" / f"{key}.json").exists()
 
 EXECUTE_ONLY_BLOCKED = {
     "mcp__mino__source_deliver",
@@ -60,13 +75,22 @@ def local_nexus_discovery(payload: dict) -> bool:
     return any(pattern.search(rendered) for pattern in LOCAL_BOUNDARIES)
 
 
+def _load_continuation():
+    global continuation
+    if continuation is None:
+        import mino_continuation as _continuation
+        continuation = _continuation
+    return continuation
+
+
 def session_state(payload: dict) -> dict | None:
+    cont = _load_continuation()
     session_id = payload.get("session_id")
     if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512:
         return None
-    if not continuation.marker_active(session_id):
+    if not cont.marker_active(session_id):
         return None
-    return continuation.read_json(continuation.marker_path(session_id))
+    return cont.read_json(cont.marker_path(session_id))
 
 
 def testing_session(payload: dict) -> bool:
@@ -149,24 +173,26 @@ def main() -> int:
     try:
         payload = json.load(sys.stdin)
     except Exception as exc:
-        continuation.log_hook_error("PreToolUse", exc, stage="parse_stdin")
-        payload = {}
+        _load_continuation().log_hook_error("PreToolUse", exc, stage="parse_stdin")
+        return 0
     if not isinstance(payload, dict):
         return 0
     session_id = payload.get("session_id")
-    if continuation.session_key(session_id) is None:
+    if not _marker_exists(session_id):
+        # Fast-path exit: non-QA or inactive sessions pay zero import/lock overhead.
         return 0
+    cont = _load_continuation()
     try:
-        with continuation.session_transaction(session_id):
+        with cont.session_transaction(session_id):
             try:
-                continuation.record_turn_tool(session_id, payload)
+                cont.record_turn_tool(session_id, payload)
             except (OSError, ValueError) as exc:
-                continuation.log_hook_error("PreToolUse", exc, stage="record_turn_tool")
+                cont.log_hook_error("PreToolUse", exc, stage="record_turn_tool")
             return handle(payload)
-    except continuation.StateLockTimeout as exc:
-        continuation.log_hook_error("PreToolUse", exc, stage="lock_timeout")
-        effective = continuation.effective_tool(payload)
-        if str(effective.get("tool_name") or "") in continuation.DISPATCH_TOOLS:
+    except cont.StateLockTimeout as exc:
+        cont.log_hook_error("PreToolUse", exc, stage="lock_timeout")
+        effective = cont.effective_tool(payload)
+        if str(effective.get("tool_name") or "") in cont.DISPATCH_TOOLS:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                 "permissionDecision": "deny", "permissionDecisionReason":
                 "Mino hook state lock timed out before recording durable dispatch intent; "
@@ -174,12 +200,13 @@ def main() -> int:
                 ensure_ascii=False))
         return 0
     except Exception as exc:
-        continuation.log_hook_error("PreToolUse", exc, stage="handle")
+        cont.log_hook_error("PreToolUse", exc, stage="handle")
         return 0
 
 
 def handle(payload: dict) -> int:
-    payload = continuation.effective_tool(payload)
+    cont = _load_continuation()
+    payload = cont.effective_tool(payload)
     state = session_state(payload)
     if state is None:
         return 0

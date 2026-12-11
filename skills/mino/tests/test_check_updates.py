@@ -221,6 +221,30 @@ class CheckUpdatesTests(unittest.TestCase):
         self.assertIn("/hooks", action["impact"])
         self.assertIn("/hooks", action["next_step"])
 
+    def test_cross_session_global_ttl_cache_and_cached_only(self) -> None:
+        cache_dir = self.base / "hooks"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        # Missing cache with --cached-only returns deferred without calling run_checks.
+        with mock.patch.object(check_updates, "run_checks") as run_mock:
+            deferred = check_updates.get_checks(1.0, session_id="s1", session_cache_dir=cache_dir, cached_only=True)
+        run_mock.assert_not_called()
+        self.assertEqual(deferred["maintenance"], "deferred")
+        self.assertFalse(deferred["check_complete"])
+
+        # Complete check populates global TTL cache and is reused by a DIFFERENT session_id.
+        sample = {"schema": 4, "checked_at": int(check_updates.time.time()), "overall_state": "current",
+                  "check_complete": True, "skills": [], "scout": {"state": "current"},
+                  "routing_policy": {"state": "current"}, "codex_guard": {"state": "current"},
+                  "update_available": False, "needs_update": [], "consent_required": False,
+                  "consent_actions": [], "unknown_checks": [], "not_installed_checks": []}
+        with mock.patch.object(check_updates, "run_checks", return_value=sample) as run_mock:
+            first = check_updates.get_checks(1.0, session_id="s1", session_cache_dir=cache_dir)
+            second = check_updates.get_checks(1.0, session_id="s2-brand-new", session_cache_dir=cache_dir)
+        self.assertEqual(run_mock.call_count, 1)
+        self.assertFalse(first.get("cache_hit", False))
+        self.assertTrue(second.get("cache_hit"))
+        self.assertEqual(second.get("cache_scope"), "global_ttl")
+
 
 if __name__ == "__main__":
     unittest.main()

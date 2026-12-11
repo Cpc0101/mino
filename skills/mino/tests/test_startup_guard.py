@@ -63,8 +63,19 @@ class StartupGuardTests(unittest.TestCase):
                 self.assertEqual(self.stop()['decision'], 'block')
 
     def test_no_activation_by_read_only_or_failed_or_foreign_response(self):
-        self.post('agent_task_start', {'task_id': 'current-task'}, self.view())
+        # Read-only, failed, foreign-id, and unattached Tier 1 debug responses never activate a session.
+        self.post('agent_task_get', {'task_id': 'current-task'}, self.view())
+        self.post('agent_task_start', {'task_id': 'current-task'}, self.view(), fail=True)
+        self.post('agent_task_start', {'task_id': 'other'}, self.view())
+        self.post('debug_case_execute', {'session_id': 'tier1-dbg'}, {'ok': True, 'session_id': 'tier1-dbg'})
         self.assertFalse((self.base / 'mino-test-sessions' / self.key).exists())
+        # Explicit valid agent_task_start auto-binds a task-scoped guard without manual shell activation.
+        self.post('agent_task_start', {'task_id': 'current-task'}, self.view())
+        marker = json.loads((self.base / 'mino-test-sessions' / self.key).read_text())
+        self.assertEqual(marker['scope'], 'task')
+        self.assertEqual(marker['agent_task_id'], 'current-task')
+        self.assertTrue(marker['auto_bound'])
+        guard.set_session(self.hooks, 'fixture-startup', False)
         self.arm()
         self.post('agent_task_start', {'task_id': 'current-task'}, self.view(), fail=True)
         self.assertEqual(self.ledger()['startup_phase'], 'preflight')

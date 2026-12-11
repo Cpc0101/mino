@@ -2,32 +2,51 @@
 """Continue a finished turn while its original Mino workflow is still open."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
+from pathlib import Path
 
-import mino_continuation as state
+
+def _session_key(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip() or len(value) > 512:
+        return None
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
     except Exception as exc:
+        import mino_continuation as state
         state.log_hook_error("Stop", exc, stage="parse_stdin")
         return 0
     if not isinstance(payload, dict):
         return 0
     session_id = payload.get("session_id")
-    if state.session_key(session_id) is None:
+    key = _session_key(session_id)
+    if key is None:
         return 0
+    hooks_root = Path(__file__).resolve().parent
+    marker_file = hooks_root / "mino-test-sessions" / f"{key}.json"
+    ledger_file = hooks_root / "mino-test-runs" / f"{key}.json"
+    if not marker_file.exists() and not ledger_file.exists():
+        # Fast-path exit: idle sessions never import mino_continuation or acquire locks.
+        return 0
+
+    import mino_continuation as state
+
     try:
         with state.session_transaction(session_id):
-            return handle(payload, session_id)
+            return handle(payload, session_id, state)
     except Exception as exc:
         state.log_hook_error("Stop", exc, stage="handle")
         return 0
 
 
-def handle(payload: dict, session_id: str) -> int:
+def handle(payload: dict, session_id: str, state=None) -> int:
+    if state is None:
+        import mino_continuation as state
     ledger = state.read_ledger(session_id)
     if not ledger:
         return 0

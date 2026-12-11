@@ -1413,6 +1413,9 @@ def marker_active(session_id: str) -> bool:
     binding = state.get("workflow_id")
     if state.get("scope") == "startup":
         bound = ledger.get("startup_pending") is True
+    elif state.get("scope") == "task":
+        task_id = state.get("agent_task_id")
+        bound = isinstance(task_id, str) and bool(task_id.strip())
     else:
         bound = (isinstance(binding, str) and bool(binding.strip())
                  and (not ledger.get("workflow_id") or ledger["workflow_id"] == binding))
@@ -1549,6 +1552,125 @@ def find_startup_receipt(value: Any, success: bool = False, depth: int = 0) -> d
     return None
 
 
+AUTO_BIND_WRITE_TOOLS = frozenset({
+    "mcp__mino__agent_task_start",
+    "mcp__mino__agent_workflow_init",
+    "mcp__mino__agent_workflow_start",
+    "mcp__mino__case_run",
+})
+
+
+def _extract_workflow_id(response: Any, args: dict) -> str:
+    flow = find_execution_view(response) or find_continuation(response)
+    if isinstance(flow, dict) and isinstance(flow.get("workflow_id"), str) and flow["workflow_id"].strip():
+        return flow["workflow_id"].strip()
+    for obj in response_objects(response):
+        wf = obj.get("workflow_id")
+        if isinstance(wf, str) and wf.strip() and not failed_envelope(obj):
+            return wf.strip()
+    wf_arg = args.get("workflow_id")
+    return wf_arg.strip() if isinstance(wf_arg, str) and wf_arg.strip() else ""
+
+
+@session_locked
+def auto_bind_from_write_tool(session_id: str, payload: dict) -> bool:
+    """Auto-arm session guard only from successful explicit formal QA write tools.
+
+    Read-only MCP tools, failed responses, and unattached Tier-1 debug tools
+    never activate a testing session.
+    """
+    tool_name = str(payload.get("tool_name") or "")
+    if tool_name not in AUTO_BIND_WRITE_TOOLS:
+        return False
+    args = payload.get("tool_input")
+    if not isinstance(args, dict):
+        return False
+    response = payload.get("tool_response")
+    if discovery_failed(response) or discovery_response(response) is None:
+        return False
+    mpath = marker_path(session_id)
+    if mpath is None:
+        return False
+    marker = read_json(mpath)
+    ledger = read_ledger(session_id)
+    now = time.time()
+    existing_profile = (marker.get("profile") if marker.get("profile") in {"testing", "execute-only"}
+                        else ledger.get("suspended_profile") if ledger.get("suspended_profile") in {"testing", "execute-only"}
+                        else "testing")
+
+    if tool_name == "mcp__mino__agent_task_start":
+        if marker.get("scope") == "startup" and ledger.get("startup_pending") is True:
+            return False
+        view = successful_agent_task(response)
+        if not view or view.get("source") != "external_agent":
+            return False
+        if view["task_id"] != args.get("task_id"):
+            return False
+        task_id = view["task_id"]
+        profile = "execute-only" if view.get("intent") == "execute_only" else "testing"
+        protocols = view.get("startup_protocol") or {}
+        wf_ids = protocols.get("workflow_ids") or [
+            r["id"] for r in view.get("links", [])
+            if isinstance(r, dict) and r.get("kind") == "workflow" and r.get("relation", "scope") == "scope" and r.get("id")
+        ]
+        wf_id = str(wf_ids[0]).strip() if wf_ids else ""
+        new_marker: dict[str, Any] = {
+            "session_id": session_id,
+            "profile": profile,
+            "agent_task_id": task_id,
+            "expires_at": now + MARKER_TTL_SECONDS,
+            "auto_bound": True,
+        }
+        if wf_id:
+            new_marker["workflow_id"] = wf_id
+        else:
+            new_marker["scope"] = "task"
+        atomic_write(mpath, new_marker, 0o600)
+        ledger.update(
+            session_id=session_id,
+            agent_task_id=task_id,
+            awaiting_classification=False,
+            suspended_profile=profile,
+            startup_pending=False,
+        )
+        if wf_id:
+            ledger["workflow_id"] = wf_id
+        elif ledger.get("agent_task_id") == task_id:
+            ledger.setdefault("workflow_id", "")
+        write_ledger(session_id, ledger)
+        return True
+
+    # Formal workflow init/start or formal case_run (only when bound to a workflow_id)
+    wf_id = _extract_workflow_id(response, args)
+    if not wf_id:
+        return False
+    task_id = str(args.get("agent_task_id") or marker.get("agent_task_id") or ledger.get("agent_task_id") or "").strip()
+    new_marker = {
+        "session_id": session_id,
+        "profile": existing_profile,
+        "workflow_id": wf_id,
+        "expires_at": now + MARKER_TTL_SECONDS,
+        "auto_bound": True,
+    }
+    if task_id:
+        new_marker["agent_task_id"] = task_id
+    atomic_write(mpath, new_marker, 0o600)
+    if ledger.get("workflow_id") and ledger["workflow_id"] != wf_id:
+        ledger.update(execution_checkpoint=False, execution_query={}, stagnant_continuations=0)
+        ledger.pop("stop_checkpoint", None)
+    ledger.update(
+        session_id=session_id,
+        workflow_id=wf_id,
+        awaiting_classification=False,
+        suspended_profile=existing_profile,
+        startup_pending=False,
+    )
+    if task_id:
+        ledger["agent_task_id"] = task_id
+    write_ledger(session_id, ledger)
+    return True
+
+
 @session_locked
 def record_startup_response(session_id: str, payload: dict) -> None:
     """Only an explicitly armed current turn may consume startup lifecycle receipts."""
@@ -1575,9 +1697,10 @@ def record_startup_response(session_id: str, payload: dict) -> None:
     if not expected or (args.get('agent_task_id') or args.get('task_id')) != expected:
         return
     if view and view['task_id'] == expected:
-        if view.get('startup_delivered'):
+        announced = bool(view.get('startup_delivered') or view.get('requires_visible_startup') is False)
+        if announced:
             ledger['startup_phase'] = 'announced'
-        if view.get('startup_delivered') and view.get('phase') and view.get('next_action'):
+        if announced and view.get('phase') and view.get('next_action'):
             ledger['startup_phase'] = 'phase_reported'
         protocols = view.get('startup_protocol') or {}
         ids = protocols.get('workflow_ids') or [r['id'] for r in view.get('links', [])

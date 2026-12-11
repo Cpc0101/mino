@@ -17,17 +17,18 @@ After compaction/resume/long local work, recover original agent_task_get/coverag
 
 Each pages/flows/tests/config batch—including one repair—requires checks/selective commit/push/full remote SHA verification within the requested script-delivery scope, not deferred accumulation.
 
-1. Record actual absolute repository/branch/HEAD/origin/existing dirty and staged changes before editing. Publish only owned changes; separate other edits even in shared files. No git add . or overwrites.
-   Concurrent authors should use separate Git worktrees on separate branches. Publication serializes per repository; a failed staging or commit attempt leaves the real index unchanged.
+1. Obtain or confirm the isolated authoring worktree with `scripts/authoring_workspace.py ensure --project-id <id> --repo-url <url> --branch <base_branch> --task <task_key>` (base bare repo + per-task worktree under `~/.mino/authoring/`, never polluting a business source repo in `cwd`). Record actual absolute workspace/branch/HEAD/origin/existing dirty and staged changes before editing. Publish only owned changes; separate other edits even in shared files. No git add . or overwrites.
+   Concurrent tasks use separate worktrees/branches (`mino/<task>`). Publication serializes per repository; a failed staging or commit attempt leaves the real index unchanged.
 2. Inventory new dependencies/full source. Keep credentials/screenshots/raw networks/one-time probes outside Git. Verify reusable material provenance; never delete user artifacts.
 3. mino-scout check --require-cases . must succeed; static success is not business PASS.
-4. Review each diff; create repository-relative paths JSON and use installed scripts/publish_repo.py. It constructs an external HEAD+selected-files candidate tree, checks it independently from unrelated dirty files, rejects staged changes/HEAD drift/invalid paths/common secrets/check failures/files changed during checking, verifies committed hashes/scope, pushes non-force, then verifies ls-remote SHA. static_ready means batch static admission; formal_ready stays false.
-5. Failed push preserves local commit and reports committed/not published with SHA/reason. Read remote before retrying; no recreated run or “synced” claim. published=true proves verified publication.
-6. Only changed config apps after successful push use repo_apps_sync/readback with that SHA. Formal case_run pins it.
+4. Review each diff; create repository-relative paths JSON and use installed scripts/publish_repo.py (pass `--project-id <project_id>` when `config.yaml` is changed). It constructs an external HEAD+selected-files candidate tree, checks it independently from unrelated dirty files, rejects staged changes/HEAD drift/invalid paths/common secrets/check failures/files changed during checking, verifies committed hashes/scope, pushes non-force, verifies ls-remote SHA, and—when `config.yaml` is published—automatically runs `mino-scout sync-repo-apps` against that committed SHA. `static_ready` means batch static admission; `formal_ready` stays false.
+5. Failed push preserves local commit and reports committed/not published with SHA/reason; if push succeeds but `mino-scout sync-repo-apps` fails, `published=true` and `ok=false` (`published_but_repo_apps_sync_failed`) with the exact sync error. Read remote before retrying; no recreated run or “synced” claim. `published=true` proves verified publication.
+6. Confirm `repo_apps_sync.synced=true` in the publish receipt whenever `config.yaml` changed (no manual MCP `repo_apps_sync` needed unless local Scout sync is unavailable). Formal `case_run` pins the verified SHA.
 
 ```bash
 python3 "<installed-mino>/scripts/publish_repo.py" \
   --repo "<actual-script-workspace>" \
+  --project-id "<project_id>" \
   --paths-json "<outside-repo>/reviewed-paths.json" \
   --expected-head "<full-pre-edit-HEAD>" \
   --message "fix: repair observed case assertions" \

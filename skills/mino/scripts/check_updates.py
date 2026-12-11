@@ -610,6 +610,28 @@ def readiness_checks(timeout: float) -> dict:
             "next_action": "Verify authenticated MCP and the bound target; local readiness is not admission"}
 
 
+GLOBAL_CACHE_TTL_SECONDS = 86400
+GLOBAL_CACHE_FILENAME = "mino-update-check-cache.json"
+
+
+def _global_cache_path(base: Path) -> Path:
+    return base / GLOBAL_CACHE_FILENAME
+
+
+def _cached_valid(row: Any, expected_fingerprint: str, *, ttl_seconds: float | None = None) -> dict | None:
+    if not isinstance(row, dict) or row.get("fingerprint") != expected_fingerprint:
+        return None
+    result = row.get("result")
+    if not isinstance(result, dict) or result.get("check_complete") is not True:
+        return None
+    if ttl_seconds is not None:
+        checked_at = result.get("checked_at")
+        now = time.time()
+        if type(checked_at) not in (int, float) or checked_at > now + 60 or (now - checked_at) >= ttl_seconds:
+            return None
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--json', action='store_true')
@@ -619,40 +641,79 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--session-cache-dir', type=Path, help='Managed hook directory, for isolated verification')
     parser.add_argument('--readiness-only', action='store_true',
                         help='Local readiness only; release/update checks remain explicitly unchecked')
+    parser.add_argument('--cached-only', action='store_true',
+                        help='Return cached result if fresh; never block on network if expired/missing')
+    parser.add_argument('--ttl', type=float, default=GLOBAL_CACHE_TTL_SECONDS,
+                        help='Cross-session local cache TTL in seconds (default: 86400)')
     args = parser.parse_args(argv)
     timeout = max(1.0, min(args.timeout, 30.0))
     if args.readiness_only:
         print(json.dumps(readiness_checks(timeout), ensure_ascii=False, indent=2))
         return 0
     from update_policy import authorize
-    out = authorize(get_checks(timeout, args.session_id, args.refresh, args.session_cache_dir))
+    out = authorize(get_checks(
+        timeout,
+        args.session_id,
+        args.refresh,
+        args.session_cache_dir,
+        ttl_seconds=max(0.0, args.ttl),
+        cached_only=args.cached_only,
+    ))
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0
 
 
 def get_checks(timeout: float, session_id: str | None = None, refresh: bool = False,
-               session_cache_dir: Path | None = None) -> dict:
-    if not session_id:
-        return run_checks(timeout)
+               session_cache_dir: Path | None = None, *,
+               ttl_seconds: float = GLOBAL_CACHE_TTL_SECONDS,
+               cached_only: bool = False) -> dict:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hooks'))
     import mino_continuation as state
     base = session_cache_dir or Path(os.environ.get('CODEX_HOME') or str(Path.home() / '.codex')) / 'hooks'
-    path = state.session_checks_path(session_id, base)
     fingerprint = local_fingerprint(base)
+    global_path = _global_cache_path(base)
 
     def preflight(checks):
-        return checks.get('preflight') if checks.get('session_id') == session_id else None
+        return checks.get('preflight') if session_id and checks.get('session_id') == session_id else None
 
-    def cached(row, expected):
-        if (isinstance(row, dict) and row.get('fingerprint') == expected
-                and isinstance(row.get('result'), dict) and row['result'].get('check_complete') is True):
-            return {**row['result'], 'cache_hit': True}
-        return None
+    if not refresh:
+        if session_id:
+            session_path = state.session_checks_path(session_id, base)
+            previous = preflight(state.read_json(session_path))
+            hit = _cached_valid(previous, fingerprint)
+            if hit is not None:
+                return {**hit, 'cache_hit': True, 'cache_scope': 'session'}
+        if ttl_seconds > 0:
+            global_hit = _cached_valid(state.read_json(global_path), fingerprint, ttl_seconds=ttl_seconds)
+            if global_hit is not None:
+                return {**global_hit, 'cache_hit': True, 'cache_scope': 'global_ttl'}
+        if cached_only:
+            return {
+                'schema': 4,
+                'checked_at': int(time.time()),
+                'overall_state': 'unknown',
+                'check_complete': False,
+                'maintenance': 'deferred',
+                'cache_hit': False,
+                'update_available': False,
+                'needs_update': [],
+                'consent_required': False,
+                'consent_actions': [],
+                'unknown_checks': ['maintenance_deferred'],
+                'not_installed_checks': [],
+            }
 
+    if not session_id:
+        out = run_checks(timeout)
+        if out.get('check_complete') is True and local_fingerprint(base) == fingerprint:
+            try:
+                state.atomic_write(global_path, {'fingerprint': fingerprint, 'result': out})
+            except OSError:
+                pass
+        return out
+
+    path = state.session_checks_path(session_id, base)
     previous = preflight(state.read_json(path))
-    hit = cached(previous, fingerprint)
-    if hit is not None and not refresh:
-        return hit
 
     # Hook transactions must never wait for a network request or a Scout subprocess.
     out = run_checks(timeout)
@@ -661,9 +722,9 @@ def get_checks(timeout: float, session_id: str | None = None, refresh: bool = Fa
         current = preflight(checks)
         current_fingerprint = local_fingerprint(base)
         if current != previous:
-            hit = cached(current, current_fingerprint)
+            hit = _cached_valid(current, current_fingerprint)
             if hit is not None:
-                return hit
+                return {**hit, 'cache_hit': True, 'cache_scope': 'session'}
         if fingerprint != current_fingerprint:
             return {**out, 'check_complete': False, 'overall_state': 'unknown',
                     'unknown_checks': [*out.get('unknown_checks', []), 'installation_changed_during_check'],
@@ -676,6 +737,10 @@ def get_checks(timeout: float, session_id: str | None = None, refresh: bool = Fa
         if out.get('check_complete') is True:
             checks['preflight'] = {'fingerprint': fingerprint, 'result': out}
             completed['startup:preflight'] = {'checked_at': out['checked_at'], 'fingerprint': fingerprint}
+            try:
+                state.atomic_write(global_path, {'fingerprint': fingerprint, 'result': out})
+            except OSError:
+                pass
         state.atomic_write(path, checks)
     return out
 

@@ -164,11 +164,8 @@ class CodexGuardTests(unittest.TestCase):
     def test_fresh_prompt_exposes_real_session_without_activating(self) -> None:
         guard._apply(self.hooks)
         result = self.prompt("Run the manual cases", session="real-client-session")
-        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("real-client-session", context)
-        self.assertIn("--activate-session", context)
-        self.assertIn("CURRENT user request", context)
-        self.assertLess(len(context), 900)
+        # Idle turns stay completely silent (zero prompt injection tax).
+        self.assertEqual(result.stdout, "")
         self.assertEqual(self.stop(session="real-client-session").stdout, "")
         self.assertFalse((self.hooks.parent / "hooks" / "mino-test-sessions").exists())
         self.assertFalse(list((self.hooks.parent / "hooks" / "mino-test-runs").glob("*.json")))
@@ -457,7 +454,7 @@ class CodexGuardTests(unittest.TestCase):
     def test_user_prompt_submit_exposes_identity_and_detaches_when_active(self) -> None:
         guard._apply(self.hooks)
         silent = self.run_hook("mino_user_prompt_submit.py", {"session_id": "fixture-qa", "prompt": "可以测试了"})
-        self.assertIn("fixture-qa", json.loads(silent.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(silent.stdout, "")
 
         self.post(self.continuation())
         active = self.run_hook("mino_user_prompt_submit.py", {"session_id": "fixture-qa", "prompt": "可以测试了"})
@@ -644,7 +641,7 @@ class CodexGuardTests(unittest.TestCase):
                 self.assertEqual(self.stop().stdout, "")
                 self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
                     "session_id": "fixture-qa", "tool_name": "mcp__cua_repl__js"}).stdout, "")
-                self.assertIn("Mino turn identity", self.prompt("Now build the product").stdout)
+                self.assertEqual(self.prompt("Now build the product").stdout, "")
 
     def test_detached_ledger_overrides_leftover_marker_for_all_hooks(self) -> None:
         guard._apply(self.hooks)
@@ -716,7 +713,7 @@ class CodexGuardTests(unittest.TestCase):
         self.assertTrue(self.ledger()["required"])
         self.assertTrue(self.ledger()["awaiting_classification"])
         self.assertEqual(self.stop().stdout, "")
-        self.assertIn("Mino turn identity", self.prompt("Build the product").stdout)
+        self.assertEqual(self.prompt("Build the product").stdout, "")
 
     def test_read_only_diagnostics_never_activate_testing(self) -> None:
         guard._apply(self.hooks)
@@ -724,7 +721,7 @@ class CodexGuardTests(unittest.TestCase):
         key = hashlib.sha256(b"fixture-qa").hexdigest()
         self.assertFalse((self.hooks.parent / "hooks" / "mino-test-runs" / f"{key}.json").exists())
         self.assertEqual(self.stop().stdout, "")
-        self.assertIn("Mino turn identity", self.prompt("Develop the product").stdout)
+        self.assertEqual(self.prompt("Develop the product").stdout, "")
         self.assertEqual(self.run_hook("mino_pre_tool_use.py", {
             "session_id": "fixture-qa", "tool_name": "mcp__cua_repl__js"}).stdout, "")
 

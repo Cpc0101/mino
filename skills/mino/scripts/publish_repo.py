@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -123,17 +124,82 @@ def selected_snapshot(repo, paths, *, allow_missing=()):
     return result
 
 
-def publish(repo, paths, expected_head, message, *, remote='origin', recovery_reason=''):
+def _scout_command(override=''):
+    if override:
+        parts = shlex.split(override)
+        if parts:
+            return parts
+    found = shutil.which('mino-scout')
+    if found:
+        return [found]
+    return [sys.executable, '-m', 'mino_scout.cli']
+
+
+def _sync_repo_apps_via_scout(repo, commit, branch, remote, *, project_id='', scout_cmd=''):
+    cmd = [
+        *_scout_command(scout_cmd),
+        'sync-repo-apps',
+        '--repo', str(repo),
+        '--revision', commit,
+        '--branch', branch,
+        '--remote', remote,
+    ]
+    if project_id:
+        cmd.extend(['--project-id', project_id])
+    try:
+        proc = run(repo, cmd, timeout=60)
+    except PublishError as exc:
+        return {'triggered': True, 'synced': False, 'reason_code': str(exc), 'message': 'mino-scout sync-repo-apps 调用失败或超时'}
+    stdout = proc.stdout.decode('utf-8', errors='replace').strip()
+    stderr = proc.stderr.decode('utf-8', errors='replace').strip()
+    parsed = None
+    for blob in (stdout, stderr):
+        if blob:
+            try:
+                parsed = json.loads(blob)
+                break
+            except json.JSONDecodeError:
+                pass
+    if proc.returncode == 0 and isinstance(parsed, dict) and parsed.get('ok'):
+        return {
+            'triggered': True,
+            'synced': True,
+            'project_id': parsed.get('project_id', ''),
+            'revision': parsed.get('revision', commit),
+            'branch': parsed.get('branch', branch),
+            'apps': parsed.get('apps', {}),
+            'synced_by': parsed.get('synced_by', ''),
+            'synced_at': parsed.get('synced_at', 0),
+        }
+    if isinstance(parsed, dict):
+        return {
+            'triggered': True,
+            'synced': False,
+            'reason_code': str(parsed.get('reason_code') or 'repo_apps_sync_failed'),
+            'message': str(parsed.get('message') or stderr or stdout or 'repo_apps_sync_failed'),
+        }
+    return {
+        'triggered': True,
+        'synced': False,
+        'reason_code': 'repo_apps_sync_failed',
+        'message': stderr or stdout or f'mino-scout sync-repo-apps exited {proc.returncode}',
+    }
+
+
+def publish(repo, paths, expected_head, message, *, remote='origin', recovery_reason='',
+            project_id='', sync_repo_apps='auto', scout_cmd=''):
     repo = Path(repo).resolve()
     paths = paths_from(paths)
     if Path(git(repo, 'rev-parse', '--show-toplevel').decode().strip()).resolve() != repo:
         raise PublishError('repository_root_required')
     common_dir = repo / os.fsdecode(git(repo, 'rev-parse', '--git-common-dir').rstrip(b'\n'))
     with repository_lock(common_dir):
-        return _publish_locked(repo, paths, expected_head, message, remote, recovery_reason)
+        return _publish_locked(repo, paths, expected_head, message, remote, recovery_reason,
+                               project_id=project_id, sync_repo_apps=sync_repo_apps, scout_cmd=scout_cmd)
 
 
-def _publish_locked(repo, paths, expected_head, message, remote, recovery_reason):
+def _publish_locked(repo, paths, expected_head, message, remote, recovery_reason, *,
+                    project_id='', sync_repo_apps='auto', scout_cmd=''):
     receipt = {'ok': False, 'published': False, 'formal_ready': False, 'repo': str(repo), 'paths': paths}
     head = git(repo, 'rev-parse', 'HEAD').decode().strip()
     if head != expected_head:
@@ -163,7 +229,7 @@ def _publish_locked(repo, paths, expected_head, message, remote, recovery_reason
                 target.write_bytes((repo / path).read_bytes())
                 if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
                     raise PublishError('selected_files_changed_during_snapshot')
-        check = run(candidate, ['mino-scout', 'check', '--require-cases', '.'], timeout=300)
+        check = run(candidate, [*_scout_command(scout_cmd), 'check', '--require-cases', '.'], timeout=300)
     counts = re.search(r'(\d+) error\(s\), (\d+) actionable warning\(s\), (\d+) informational item\(s\)',
                        (check.stdout + check.stderr).decode('utf-8', errors='replace'))
     receipt.update(branch=branch, base_commit=head, remote=remote,
@@ -232,6 +298,19 @@ def _publish_locked(repo, paths, expected_head, message, remote, recovery_reason
     git(repo, 'branch', '--set-upstream-to', f'{remote}/{branch}', '--', branch, check=False)
     if git(repo, 'rev-parse', 'HEAD').decode().strip() != commit or selected_snapshot(repo, paths, allow_missing={p for p, h in original.items() if h is None}) != original:
         return {**receipt, 'published': True, 'reason_code': 'workspace_changed_after_publish'}
+    should_sync = (
+        not recovery_reason
+        and (sync_repo_apps == 'always' or (sync_repo_apps == 'auto' and 'config.yaml' in paths))
+    )
+    if should_sync:
+        sync_result = _sync_repo_apps_via_scout(
+            repo, commit, branch, remote, project_id=project_id, scout_cmd=scout_cmd,
+        )
+        receipt['repo_apps_sync'] = sync_result
+        if not sync_result.get('synced'):
+            return {**receipt, 'ok': False, 'published': True, 'reason_code': 'published_but_repo_apps_sync_failed'}
+    else:
+        receipt['repo_apps_sync'] = {'triggered': False, 'synced': False}
     return {**receipt, 'ok': True, 'published': True, 'reason_code': 'recovery_published_not_verified' if recovery_reason else 'published'}
 
 
@@ -243,6 +322,10 @@ def main():
     parser.add_argument('--message', required=True)
     parser.add_argument('--remote', default='origin')
     parser.add_argument('--recovery-reason', default='')
+    parser.add_argument('--project-id', default='', help='Optional Nexus project_id for Scout config.yaml sync')
+    parser.add_argument('--sync-repo-apps', choices=['auto', 'always', 'never'], default='auto',
+                        help='Automatically invoke mino-scout sync-repo-apps after publishing config.yaml')
+    parser.add_argument('--scout-cmd', default='', help='Optional override for mino-scout command')
     parser.add_argument('--receipt', required=True, help='Receipt outside the Git checkout')
     args = parser.parse_args()
     receipt_path = Path(args.receipt).resolve()
@@ -251,7 +334,9 @@ def main():
         parser.error('--receipt must be outside the Git checkout')
     try:
         result = publish(repo, json.loads(Path(args.paths_json).read_text()), args.expected_head,
-                         args.message, remote=args.remote, recovery_reason=args.recovery_reason)
+                         args.message, remote=args.remote, recovery_reason=args.recovery_reason,
+                         project_id=args.project_id, sync_repo_apps=args.sync_repo_apps,
+                         scout_cmd=args.scout_cmd)
     except (PublishError, ValueError, OSError) as exc:
         result = {'ok': False, 'published': False, 'reason_code': str(exc) if isinstance(exc, PublishError) else 'invalid_input_or_io_error'}
     receipt_path.parent.mkdir(parents=True, exist_ok=True)

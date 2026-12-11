@@ -11,9 +11,9 @@ project_list.repo_url identifies the script Git repository. Formal case_run has 
 
 | Work | Owner |
 |---|---|
-| config/pages/tests edit, commit, push | Local Git workspace |
-| mino-scout check | Local CLI after edits |
-| project_script_repo_set, repo_apps_sync/get | MCP |
+| Managed local script worktree (`authoring_workspace.py`), config/pages/tests edit, commit, push | Local Git authoring workspace |
+| `mino-scout check`, `mino-scout sync-repo-apps` (auto-invoked by `publish_repo.py` when `config.yaml` changes) | Local CLI |
+| `project_script_repo_set`, `repo_apps_get` (and `repo_apps_sync` manual fallback) | MCP |
 | New remote repository | Only an explicit user creation request |
 
 Use app KEY in config; Nexus project_id/app_id do not belong there. Missing project/repo_url returns to onboarding gate 4 before configuration.
@@ -77,11 +77,11 @@ Values come from user/source/existing configuration; ask about unresolved identi
 
 ## Synchronize changes after push
 
-Nexus does not read private script repositories. For additions/changes/removals in apps/envs:
+Nexus does not read private script repositories. When `config.yaml` is published via `publish_repo.py` (`--sync-repo-apps auto`, default), it automatically invokes local `mino-scout sync-repo-apps --repo <workspace> --revision <SHA> --branch <branch> [--project-id <project_id>]` right after verifying the remote SHA:
 
-1. Get pushed full SHA with git rev-parse HEAD.
-2. repo_apps_sync(project_id,revision=<SHA>,branch=<branch>,apps=<changed apps>,remove=<deleted keys>). Differential update: platform/package/bundle_id/url/envs only; omit otp and invented app_id. Unspecified apps stay unchanged; deletion must be explicit.
-3. repo_apps_get: confirm revision equals pushed SHA and retain returned app_id for selection/dispatch.
+1. Scout reads only the committed `git show <SHA>:config.yaml`, strips non-identity fields (`fixtures`, etc.), rejects secret keys, and calls Nexus `PUT /runtime/node/repo-apps` using the registered node credential.
+2. Check `publish-receipt.json` (`published=true` and `repo_apps_sync.synced=true`, returning synced `apps` with Nexus `app_id` bindings).
+3. If `config.yaml` was pushed outside `publish_repo.py`, run `mino-scout sync-repo-apps --repo <workspace> --revision <SHA> --project-id <project_id>`. Keep MCP `repo_apps_sync` only as a manual fallback when no registered local Scout is available, and confirm via `repo_apps_get` if needed.
 
 Push first. Nexus aligns keys or creates apps. On invalid key/platform/fields/OTP, repair, repush, resync. Script-only changes do not sync identities; initial config does.
 

@@ -94,11 +94,11 @@ Resolve Git URL/branch once. “Create project/configure apps” does not author
 project_script_repo_set(project_id, url, branch)
 ```
 
-Confirm repo_url/repo_branch via project_list. Clone/open that actual repository; edit/commit/push only its working copy.
+Confirm repo_url/repo_branch via project_list. Prepare a managed local authoring workspace (base bare repo + isolated task git worktree under `~/.mino/authoring/`, separate from business repos and Scout execution workspaces) via `python3 "<installed-mino>/scripts/authoring_workspace.py" ensure --project-id <project_id> --repo-url <repo_url> --branch <repo_branch> --task <task_key>`; edit/commit/push only that workspace.
 
 ### 5.3 Environment/app identity
 
-Establish existing environment names, one key/platform per app, Android package/iOS bundle_id/Web URL. Follow repo-config: config.yaml apps without Nexus IDs → pages/KEY → static checks → commit/push → repo_apps_sync (no otp) → repo_apps_get confirmation. app_create alone is not complete.
+Establish existing environment names, one key/platform per app, Android package/iOS bundle_id/Web URL. Follow repo-config: config.yaml apps without Nexus IDs → pages/KEY → static checks → `publish_repo.py` commit/push (which automatically runs `mino-scout sync-repo-apps` when `config.yaml` is published; use MCP `repo_apps_sync` only as fallback) → verify returned `repo_apps_sync.synced=true` or `repo_apps_get`. app_create alone is not complete.
 
 ### 5.4 Requirements/cases
 
