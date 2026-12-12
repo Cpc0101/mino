@@ -66,7 +66,7 @@ def observe(payload: dict, session_id: str, state) -> int:
     state.record_rate_limit(session_id, payload)
     state.record_success(session_id, payload)
     state.record_tool_cost(session_id, payload)
-    state.record_agent_observation(session_id, payload)
+    admission = state.record_agent_observation(session_id, payload)
     limited = state.rate_limit_response(payload.get("tool_response"))
     if tool_name.startswith("mcp__mino__") and state.marker_active(session_id) and limited:
         rate = state.rate_buckets(state.read_ledger(session_id)).get(
@@ -86,7 +86,7 @@ def observe(payload: dict, session_id: str, state) -> int:
             state.sync_reconfigured_profile(session_id, tool_input, payload.get("tool_response"))
         return 0
     if tool_name in {"mcp__mino__case_run", "mcp__mino__task_wait", "mcp__mino__task_snapshot", "mcp__mino__task_get"}:
-        view = state.find_task_view(payload.get("tool_response"))
+        view = state.find_task_view(admission if tool_name == "mcp__mino__case_run" else payload.get("tool_response"))
         if view is not None and isinstance(tool_input, dict) and (
                 tool_name == "mcp__mino__case_run" or view["task_id"] == tool_input.get("task_id")):
             timeout = tool_input.get("timeout_sec", 20)

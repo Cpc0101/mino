@@ -15,6 +15,7 @@ if str(HOOKS_DIR) not in sys.path:
 
 import mino_continuation as state
 import mino_post_tool_use
+import mino_pre_tool_use as pre
 import mino_stop_continue
 import mino_user_prompt_submit
 
@@ -96,6 +97,32 @@ class TestP0HookFixes(unittest.TestCase):
             "startup_activity_plan": ["analysis", "case_design", "execution"],
         }
         self.assertIn("No first Scout dispatch", state.agent_watchdog_note(exec_ledger))
+
+    def test_dispatch_is_denied_if_its_local_intent_cannot_be_written(self):
+        session = "fixture-full-ledger-disk"
+        self._arm_startup(session, "fixture-board")
+        replace = os.replace
+        def fail_ledger_write(src, dst):
+            if Path(dst) == state.ledger_path(session):
+                raise OSError("simulated ledger storage failure")
+            return replace(src, dst)
+
+        def run(tool, args):
+            payload = {"session_id": session, "tool_name": tool, "tool_input": args}
+            buf = io.StringIO()
+            with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), redirect_stdout(buf):
+                self.assertEqual(pre.main(), 0)
+            return json.loads(buf.getvalue() or "{}").get("hookSpecificOutput", {}).get("permissionDecision")
+
+        with (mock.patch.object(pre, "continuation", state),
+              mock.patch.object(pre, "_marker_exists", return_value=True),
+              mock.patch.object(os, "replace", side_effect=fail_ledger_write)):
+            for tool, args in (("mcp__mino__case_run", {"client_request_id": "original"}),
+                               ("mcp__mino__tool_invoke", {"name": "debug.case.execute", "arguments":
+                                    {"client_request_id": "fragment", "session_id": "debug"}})):
+                self.assertEqual(run(tool, args), "deny")
+            self.assertNotEqual(run("mcp__mino__task_snapshot", {"task_id": "original"}), "deny")
+        self.assertFalse(state.read_ledger(session).get("agent_dispatches"))
 
     def test_hook_parse_error_writes_diagnostic_log_instead_of_silent_drop(self):
         buf = io.StringIO()

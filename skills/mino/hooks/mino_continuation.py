@@ -1079,7 +1079,8 @@ def record_dispatch_intent(session_id: str, payload: dict) -> None:
 
 
 @session_locked
-def record_agent_observation(session_id: str, payload: dict) -> None:
+def record_agent_observation(session_id: str, payload: dict) -> dict | None:
+    """Update the original dispatch and return its correlated formal admission, if any."""
     if not marker_active(session_id):
         return
     ledger = read_ledger(session_id)
@@ -1121,7 +1122,9 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
             previous = {"tool": name, "request": identities, "at": time.time(), "state": "unknown",
                         "workflow_id": read_json(marker_path(session_id)).get("workflow_id")}
             dispatches.append(previous)
-        mismatch = receipt is not None and ((owner and receipt.get("agent_task_id") not in (None, "", owner)) or any(
+        admitted_task = previous.get("receipt", {}).get("task_id")
+        mismatch = receipt is not None and ((admitted_task and receipt.get("task_id") not in (None, admitted_task))
+                or (owner and receipt.get("agent_task_id") not in (None, "", owner)) or any(
                 receipt.get(key) is not None and identities.get(key) is not None
                 and receipt[key] != identities[key] for key in ("client_request_id", "session_id")) or (
                     name == "mcp__mino__case_run" and receipt.get("request_id") not in (None, request)) or (
@@ -1130,6 +1133,9 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
         if mismatch:
             previous["receipt_mismatch"] = True
             receipt = None
+        elif (receipt is not None and name == "mcp__mino__case_run" and previous["state"] == "terminal"
+              and receipt.get("execution_pending") is not False):
+            receipt = None  # Late admission cannot replace the final snapshot/version.
         if receipt is not None:
             ledger.setdefault("first_dispatch_at", time.time())
             if previous["state"] in {"unknown", "rejected"}:
@@ -1137,7 +1143,7 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
             for key in ("task_id", "session_id", "client_request_id", "version", "code_hash", "workspace_hash"):
                 if type(receipt.get(key)) in (str, int) and len(str(receipt[key])) <= 512:
                     previous.setdefault("receipt", {})[key] = receipt[key]
-            if previous["state"] != "terminal" and type(receipt.get("execution_pending")) is bool:
+            if name == "mcp__mino__case_run" and previous["state"] != "terminal" and type(receipt.get("execution_pending")) is bool:
                 previous["state"] = "waiting" if receipt["execution_pending"] else "terminal"
             if name == "mcp__mino__case_run" and previous.get("workflow_id") == ledger.get("workflow_id"):
                 observe_resource_wait(ledger, receipt)
@@ -1160,7 +1166,8 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
         task = receipt.get("task_id")
         if task and task == args.get("task_id") and type(receipt.get("execution_pending")) is bool:
             for row in dispatches:
-                if row.get("receipt", {}).get("task_id") == task:
+                if (row["tool"] == "mcp__mino__case_run" and row.get("receipt", {}).get("task_id") == task
+                        and not (row["state"] == "terminal" and receipt["execution_pending"])):
                     if row.get("workflow_id") and row["workflow_id"] == ledger.get("workflow_id"):
                         observe_resource_wait(ledger, receipt)
                     if row["state"] != "terminal":
@@ -1179,19 +1186,24 @@ def record_agent_observation(session_id: str, payload: dict) -> None:
                         and row["request"].get("session_id") == session
                         and row["request"].get("client_request_id") == request):
                     command_state = command.get("state")
-                    if command_state in {"queued", "running", "completed"}:
-                        # A stale queued view cannot regress a completed command.
+                    phases = ("queued", "running", "completed")
+                    if command_state in phases:
+                        saved = row.setdefault("receipt", {})
+                        prior = saved.get("command_state")
+                        if ((row["state"] == "terminal" and command_state != "completed")
+                                or (prior in phases and phases.index(prior) > phases.index(command_state))):
+                            continue
                         if row["state"] != "terminal":
                             row["state"] = "terminal" if command_state == "completed" else "waiting"
                         ledger.setdefault("first_dispatch_at", time.time())
-                        row.setdefault("receipt", {}).update(session_id=session, client_request_id=request)
-                        row["receipt"]["command_state"] = command_state
-                        if type(receipt.get("next_version")) is int:
-                            row["receipt"]["next_version"] = receipt["next_version"]
+                        saved.update(session_id=session, client_request_id=request, command_state=command_state)
+                        if type(receipt.get("next_version")) is int and receipt["next_version"] >= saved.get("next_version", 0):
+                            saved["next_version"] = receipt["next_version"]
                         row["updated_at"] = time.time()
     if len(dispatches) < 32 or any(row["state"] in {"terminal", "rejected"} for row in dispatches):
         ledger.pop("agent_dispatch_capacity_exhausted", None)
     write_ledger(session_id, ledger)
+    return receipt if name == "mcp__mino__case_run" else None
 
 
 def observe_business_progress(ledger: dict, progress: dict) -> None:
@@ -1269,7 +1281,8 @@ def find_task_view(value: Any, depth: int = 0) -> dict | None:
     if isinstance(value, dict):
         if failed_envelope(value):
             return None
-        if isinstance(value.get("task_id"), str) and isinstance(value.get("version"), str) and "execution_pending" in value:
+        if (isinstance(value.get("task_id"), str) and value["task_id"] and isinstance(value.get("version"), str)
+                and value["version"] and type(value.get("execution_pending")) is bool):
             return value
         values = value.values()
     elif isinstance(value, list):
@@ -1289,11 +1302,12 @@ def record_task_view(session_id: str, view: dict, *, waited: bool = False) -> No
         return
     ledger = read_ledger(session_id)
     original = ledger.get("waiting_task_id")
-    admitted = any(row.get("tool") == "mcp__mino__case_run"
-            and row.get("workflow_id") == ledger.get("workflow_id")
+    admitted = [row for row in ledger.get("agent_dispatches", [])
+            if row.get("tool") == "mcp__mino__case_run" and row.get("workflow_id") == ledger.get("workflow_id")
             and row.get("receipt", {}).get("task_id") == view["task_id"]
-            and row.get("state") in {"accepted", "waiting", "terminal"}
-            for row in ledger.get("agent_dispatches", []))
+            and row.get("state") in {"accepted", "waiting", "terminal"}]
+    if view["execution_pending"] and any(row["state"] == "terminal" for row in admitted):
+        return
     if original and original != view["task_id"]:
         if ledger.get("waiting_for_task") is True or not admitted:
             return

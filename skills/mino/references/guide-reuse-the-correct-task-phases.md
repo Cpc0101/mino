@@ -56,3 +56,5 @@ Formal `case_run` with `script_targets` requires current `workflow_id`, a succes
 | Execution/evidence reporting | `run-test-cases` |
 | Reviewed reusable knowledge | `retain-test-knowledge` |
 | Skill updates | `update-skills` |
+
+For an explicitly requested resume of a paused Agent board, read its current revision and call `agent_task_resume` with the original task ID, event ID and expected revision. A progress event never resumes the board, even with `status=running`. This is separate from workflow or run controls; it does not restart Scout.

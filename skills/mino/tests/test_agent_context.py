@@ -180,6 +180,75 @@ class AgentContextTests(unittest.TestCase):
         self.assertNotEqual(self.pre("mcp__mino__debug_case_execute", args).get("permissionDecision"), "deny")
         self.assertEqual(guard._STATE.compact_agent_context("fixture", self.base)["recovery_actions"], [])
 
+    def test_late_formal_receipts_do_not_reopen_a_finished_run(self):
+        run = {"task_id": "run-A", "version": "waiting-version", "execution_pending": True,
+               "status": "queued", "waiting_resources": [{"reason_code": "device_busy"}]}
+        request = {"agent_task_id": "owner", "client_request_id": "original"}
+        self.hook("mcp__mino__case_run", request, {"ok": True, "data": run})
+        self.hook("mcp__mino__task_snapshot", {"task_id": "run-A"}, {**run,
+                  "execution_pending": False, "version": "final-version", "status": "completed", "waiting_resources": []})
+        for name, args in (("task_wait", {"task_id": "run-A"}), ("case_run", request)):
+            self.hook("mcp__mino__" + name, args, {"ok": True, "data": run})
+            ledger = json.loads(self.path.read_text())
+            self.assertFalse(ledger["waiting_for_task"], name)
+            self.assertNotIn("resource_wait", ledger, name)
+            self.assertEqual(ledger["waiting_version"], "final-version")
+            self.assertEqual(ledger["agent_dispatches"][0]["receipt"]["version"], "final-version")
+
+    def test_malformed_pending_flag_does_not_end_original_wait(self):
+        self.hook("mcp__mino__case_run", {"agent_task_id": "owner", "client_request_id": "original"},
+                  {"ok": True, "data": {"task_id": "run-A", "version": "v1", "execution_pending": True}})
+        self.hook("mcp__mino__task_wait", {"task_id": "run-A"},
+                  {"task_id": "run-A", "version": "bad", "execution_pending": "false"})
+        ledger = json.loads(self.path.read_text())
+        self.assertTrue(ledger["waiting_for_task"])
+        self.assertEqual(ledger["waiting_version"], "v1")
+
+    def test_conflicting_late_dispatch_cannot_replace_admitted_task_id(self):
+        args = {"agent_task_id": "owner", "client_request_id": "same-request"}
+        for task in ("run-original", "run-other"):
+            self.hook("mcp__mino__case_run", args, {"ok": True, "data": {
+                "request_id": "same-request", "task_id": task, "version": task, "execution_pending": True}})
+        row = json.loads(self.path.read_text())["agent_dispatches"][0]
+        self.assertEqual(row["receipt"]["task_id"], "run-original")
+        self.assertTrue(row["receipt_mismatch"])
+
+    def test_conflicting_dispatch_cannot_complete_another_admitted_runs_wait(self):
+        def admission(request, task, pending):
+            self.hook("mcp__mino__case_run", {"agent_task_id": "owner", "client_request_id": request},
+                {"ok": True, "data": {"request_id": request, "task_id": task, "version": "v-" + str(pending),
+                 "execution_pending": pending}})
+        admission("first", "A", False)
+        admission("second", "B", True)
+        admission("first", "B", False)
+        ledger = json.loads(self.path.read_text())
+        self.assertEqual((ledger["waiting_task_id"], ledger["waiting_for_task"]), ("B", True))
+        self.assertEqual(ledger["waiting_version"], "v-True")
+
+    def test_task_snapshot_cannot_complete_an_individual_debug_command(self):
+        args = {"session_id": "debug", "client_request_id": "one-fragment"}
+        self.hook("mcp__mino__debug_case_execute", args, {"ok": True, "data": {"task_id": "debug-run",
+                  "session_id": "debug", "command": {"request_id": "one-fragment", "state": "running"}}})
+        self.hook("mcp__mino__task_snapshot", {"task_id": "debug-run"},
+                  {"task_id": "debug-run", "execution_pending": False, "version": "summary"})
+        row = json.loads(self.path.read_text())["agent_dispatches"][0]
+        self.assertEqual(row["state"], "waiting")
+        self.assertEqual(row["receipt"]["command_state"], "running")
+
+    def test_debug_receipt_preserves_command_and_cursor_when_replies_arrive_late(self):
+        args = {"session_id": "debug-1", "client_request_id": "original"}
+        self.hook("mcp__mino__debug_case_execute", args, {"error": "transport_timeout"})
+        def reply(state, version):
+            self.hook("mcp__mino__debug_case_wait", args, {"ok": True, "data": {
+                "task_id": "run-debug", "session_id": "debug-1", "next_version": version,
+                "command": {"request_id": "original", "state": state}}})
+            return json.loads(self.path.read_text())["agent_dispatches"][0]["receipt"]
+        reply("running", 4)
+        self.assertEqual(reply("queued", 2)["command_state"], "running")
+        reply("completed", 5)
+        final = reply("running", 3)
+        self.assertEqual((final["command_state"], final["next_version"]), ("completed", 5))
+
     def test_foreign_dispatch_receipt_does_not_confirm_original_write(self):
         self.hook("mcp__mino__debug_case_execute", {
             "session_id": "debug-1", "client_request_id": "original"},

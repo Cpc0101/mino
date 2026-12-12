@@ -81,6 +81,12 @@ class CodexGuardTests(unittest.TestCase):
         self.post(self.continuation(blocked=True))
         guard.set_session(self.hooks, "fixture-qa", True, profile="testing",
                           workflow_id="wf-1", task_id="task-1")
+        for task, allowed in (("task-1", True), ("other-task", False)):
+            result = self.run_hook("mino_pre_tool_use.py", {
+                "session_id": "fixture-qa", "tool_name": "mcp__mino__tool_invoke",
+                "tool_input": {"name": "agent_task_resume", "arguments": {
+                    "task_id": task, "event_id": "resume", "expected_revision": 9}}})
+            self.assertEqual('"deny"' not in result.stdout, allowed, result.stdout)
         controls = {
             "agent_workflow_answer": {"workflow_id": "wf-1", "attempt_id": "attempt-1", "answer": "human reply"},
             "debug_case_close": {"session_id": "original-debug"},

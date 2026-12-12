@@ -155,7 +155,13 @@ class InstallSkillsTests(unittest.TestCase):
                 waited = time.monotonic() - started
             self.assertGreaterEqual(waited, 0.25)
         finally:
-            child.wait(timeout=3)
+            child.stdout.close()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=3)
+                raise
         self.assertEqual(child.returncode, 0)
 
     def test_failed_commit_restores_backup_via_outer_rollback(self) -> None:

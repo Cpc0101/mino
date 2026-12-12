@@ -129,6 +129,10 @@ def bound_recovery(payload: dict, ledger: dict) -> bool:
             or marker.get("workflow_id") != ledger["workflow_id"]):
         return False
     name = payload.get("tool_name")
+    if name == "mcp__mino__agent_task_resume":
+        return bool(marker.get("agent_task_id") and args.get("task_id") == marker["agent_task_id"]
+                    and type(args.get("expected_revision")) is int and args["expected_revision"] >= 0
+                    and isinstance(args.get("event_id"), str) and args["event_id"].strip())
     target_field = RESOURCE_RECOVERY_TARGET.get(name)
     if target_field:
         target = args.get(target_field)
@@ -189,18 +193,15 @@ def main() -> int:
             except (OSError, ValueError) as exc:
                 cont.log_hook_error("PreToolUse", exc, stage="record_turn_tool")
             return handle(payload)
-    except cont.StateLockTimeout as exc:
-        cont.log_hook_error("PreToolUse", exc, stage="lock_timeout")
+    except Exception as exc:
+        stage = "lock_timeout" if isinstance(exc, cont.StateLockTimeout) else "handle"
+        cont.log_hook_error("PreToolUse", exc, stage=stage)
         effective = cont.effective_tool(payload)
-        if str(effective.get("tool_name") or "") in cont.DISPATCH_TOOLS:
+        if str(effective.get("tool_name") or "") in cont.DISPATCH_TOOLS and cont.marker_active(session_id):
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                 "permissionDecision": "deny", "permissionDecisionReason":
-                "Mino hook state lock timed out before recording durable dispatch intent; "
-                "refusing new execution dispatch. Read-only status checks and cancellations remain allowed."}},
-                ensure_ascii=False))
-        return 0
-    except Exception as exc:
-        cont.log_hook_error("PreToolUse", exc, stage="handle")
+                "Mino could not confirm the durable dispatch intent. No new execution was sent; "
+                "check the original request and local hook state before retrying."}}))
         return 0
 
 
