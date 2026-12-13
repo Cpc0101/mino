@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import email.parser
 import email.policy
@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 from mino_runner.appium_session import appium_session, free_port
 from mino_runner.cli import main
-from mino_runner.cache import Cancelled, checkout, RunControl, stop_group
+from mino_runner.cache import Cancelled, checkout, link_dependencies, RunControl, stop_group
 from mino_runner.executor import REPORTER
 from mino_runner.uploader import collect
 
@@ -31,8 +31,9 @@ FAKE = """
 import json, os, sys
 from pathlib import Path
 env = os.environ
-root = Path(env['ROOT'])
-mode = env.get('MODE', 'passed')
+root = Path(__file__).parent
+mode = (root/'mode').read_text()
+assert env['CI'] == '1' and 'TOP_SECRET_HOST_KEY' not in env
 assert sys.argv[1] == 'test'
 assert sys.argv[-5:-1] == ['--workers=1','--retries=0','--trace=retain-on-failure','--forbid-only']
 assert sys.argv[-1].startswith('--reporter=') and Path(sys.argv[-1].split('=',1)[1]).exists()
@@ -68,7 +69,7 @@ sys.exit(int(mode == 'failed'))
 TREE = """
 import os, sys, subprocess, signal, time
 from pathlib import Path
-root = Path(os.environ['ROOT'])
+root = Path(__file__).parent
 if 'grand' in sys.argv:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     (root/'grand').write_text(str(os.getpid()))
@@ -181,6 +182,7 @@ if os.getenv('MODE') == 'npmfail': sys.exit(1)
         return result
 
     def invoke(self, *args, mode='passed'):
+        (self.root/'mode').write_text(mode)
         p = subprocess.run(self.command(*args), text=True, capture_output=True,
                            timeout=15, env=dict(self.env, MODE=mode))
         self.assertEqual(p.stderr, '')
@@ -233,6 +235,59 @@ if os.getenv('MODE') == 'npmfail': sys.exit(1)
                 self.assertEqual((work/'native/A.spec.ts').read_text(), 'new')
                 raise RuntimeError('exercise')
         self.assertFalse(work.exists())
+
+    @unittest.skipUnless(shutil.which('node'), 'Node unavailable')
+    def test_child_environment(self):
+        secrets = ['TOP_SECRET_HOST_KEY', 'AWS_SECRET_ACCESS_KEY', 'OPENAI_API_KEY',
+                   'MINO_UPLOAD_TOKEN', 'CCG_FABRIC_TOKEN', 'APPIUM_SESSION_URL']
+        self.env.update(dict.fromkeys(secrets, 'leaked'), CI='0')
+        script = self.root/'env.cjs'
+        script.write_text("""
+const fs = require('node:fs');
+const keys = JSON.parse(process.argv[2]);
+fs.writeFileSync(__dirname + '/observed', JSON.stringify(keys.filter(k => k in process.env)));
+fs.writeFileSync(process.env.MINO_RECEIPT_PATH, JSON.stringify({tests: [{
+    file: process.argv[4], status: process.env.CI === '1' ? 'passed' : 'failed',
+    duration_ms: 1, assertions: [], errors: [], attachments: []
+}]}));
+""")
+        command = shlex.join(['node', str(script), json.dumps(secrets)])
+        result = self.invoke('--cases', 'A', '--playwright-cmd', command)
+        self.assertEqual(result['summary']['passed'], 1, result)
+        self.assertEqual(json.loads((self.root/'observed').read_text()), [])
+
+    def test_existing_modules(self):
+        (self.project/'A.spec.ts').write_text('old')
+        modules = self.project/'node_modules'
+        modules.mkdir()
+        (modules/'tracked').write_text('old')
+        self.assertEqual(self.invoke('--sha', self.commit())['summary']['passed'], 2)
+        shutil.rmtree(modules)
+        external = self.root/'external'
+        external.mkdir()
+        (external/'keep').touch()
+        modules.symlink_to(external)
+        self.assertEqual(self.invoke('--sha', self.commit())['summary']['passed'], 2)
+        self.assertTrue((external/'keep').is_file())
+
+    def test_prune_active_cache(self):
+        self.env['MINO_RUNNER_MAX_DEP_CACHES'] = '2'
+        root = self.cache/'deps'
+        active, oldest, recent = [root/(letter * 64) for letter in 'abc']
+        for entry in (active, oldest, recent):
+            (entry/'node_modules').mkdir(parents=True)
+        with link_dependencies(self.cache, self.project, active.name, RunControl(5)):
+            for index, entry in enumerate((active, oldest, recent), 1):
+                os.utime(entry, (index, index))
+            result = self.invoke()
+            current = root/result['lock_sha256']
+            self.assertEqual(result['summary']['passed'], 2, result)
+            self.assertEqual({p for p in root.iterdir() if p.is_dir()}, {active, current})
+        (recent/'node_modules').mkdir(parents=True)
+        os.utime(current, (0, 0))
+        self.assertEqual(self.invoke()['summary']['passed'], 2)
+        self.assertEqual({p for p in root.iterdir() if p.is_dir()}, {recent, current})
+        self.assertGreater(current.stat().st_mtime, 0)
 
     def test_failed_install(self):
         self.assertEqual(self.invoke(mode='npmfail')['framework_status'], 'error')
@@ -302,12 +357,72 @@ if os.getenv('MODE') == 'npmfail': sys.exit(1)
                 raise ValueError('inside')
         self.check_events('ios')
 
+    def test_appium_isolation(self):
+        executable(self.root/'appium', 'import time; time.sleep(60)')
+        derived = set()
+        with (
+            patch.dict(os.environ, self.env),
+            patch('mino_runner.appium_session.free_port',
+                  side_effect=[12345, 12345, 12346, 12347, 12348, 12349, 12350]),
+            patch('mino_runner.appium_session.request',
+                  side_effect=[{'ready': True}, {'sessionId': 'abc'}, None] * 3) as request,
+        ):
+            for platform, port in [('ios', 12346), ('ios', 12348), ('android', 12350)]:
+                with appium_session(platform, 'first', 'demo', RunControl(5)):
+                    caps = request.call_args.args[3]['capabilities']['alwaysMatch']
+                    if platform == 'ios':
+                        self.assertEqual(caps['appium:wdaLocalPort'], port)
+                        path = Path(caps['appium:derivedDataPath'])
+                        self.assertTrue(path.is_dir())
+                        derived.add(path)
+                    else:
+                        self.assertEqual(caps['appium:systemPort'], port)
+                        self.assertNotIn('appium:derivedDataPath', caps)
+                self.assertFalse(any(path.exists() for path in derived))
+        self.assertEqual(len(derived), 2)
+
+    def test_appium_startup_crash(self):
+        executable(self.root/'appium', """
+import sys
+sys.stderr.write('discard' + 'x' * 500 + 'driver unavailable')
+sys.exit(7)
+""")
+        with (
+            patch.dict(os.environ, self.env),
+            patch('mino_runner.appium_session.free_port', side_effect=[12345, 12346]),
+            patch('mino_runner.appium_session.request', side_effect=ConnectionRefusedError),
+            self.assertRaisesRegex(RuntimeError, 'exited during startup.*driver unavailable') as error,
+        ):
+            with appium_session('ios', 'first', 'demo', RunControl(5)):
+                self.fail('unexpected session')
+        self.assertNotIn('discard', str(error.exception))
+
+    def test_appium_startup_timeout(self):
+        control = RunControl(60)
+
+        def start(*args, stderr, **kwargs):
+            stderr.write(b'driver stalled')
+            return object()
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch('mino_runner.appium_session.free_port', side_effect=[12345, 12346]),
+            patch('mino_runner.appium_session.subprocess.Popen', side_effect=start) as launch,
+            patch('mino_runner.appium_session.stop_group') as stop,
+            patch('mino_runner.appium_session.time.monotonic', side_effect=[0, 31]),
+            self.assertRaisesRegex(RuntimeError, 'not ready.*driver stalled'),
+        ):
+            with appium_session('android', 'first', 'demo', control):
+                self.fail('unexpected session')
+        stop.assert_called_once()
+        self.assertTrue(launch.call_args.kwargs['stderr'].closed)
+
     def test_appium_delete_failure_preserves_original_exception(self):
         executable(self.root/'appium', 'import time\ntime.sleep(60)\n')
         original = Cancelled('inside session')
         with (
             patch.dict(os.environ, self.env),
-            patch('mino_runner.appium_session.free_port', return_value=12345),
+            patch('mino_runner.appium_session.free_port', side_effect=[12345, 12346] * 3),
             patch('mino_runner.appium_session.request', side_effect=[
                 {'ready': True}, {'sessionId': 'abc'}, RemoteDisconnected('closed')
             ]) as request,
@@ -359,6 +474,7 @@ if os.getenv('MODE') == 'npmfail': sys.exit(1)
         self.enterContext(patch('http.client.HTTPConnection.connect', connect))
 
     def in_process(self, *args, mode='passed'):
+        (self.root/'mode').write_text(mode)
         output = io.StringIO()
         with patch.dict(os.environ, dict(self.env, MODE=mode, no_proxy='*')), redirect_stdout(output):
             code = main(list(map(str, self.command(*args)[3:])))
@@ -375,10 +491,9 @@ time.sleep(60)
 """)
         class Handler(BaseHTTPRequestHandler):
             def process(self):
-                for _ in range(100):
-                    if (root/'server').exists() and (root/'server').stat().st_size:
-                        break
-                    time.sleep(0.01)
+                if not (root/'server').exists() or not (root/'server').stat().st_size:
+                    self.send_error(503)
+                    return
                 pid, group = map(int, (root/'server').read_text().split())
                 body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or '{}')
                 with (root/'events').open('a') as f:
@@ -398,7 +513,7 @@ time.sleep(60)
             instance.getsockname.return_value = ('127.0.0.1', 12345)
             self.assertEqual(free_port(), 12345)
             instance.bind.assert_called_once_with(('127.0.0.1', 0))
-        with patch('mino_runner.appium_session.free_port', return_value=12345):
+        with patch('mino_runner.appium_session.free_port', side_effect=[12345, 12346] * 3):
             for platform in ('ios', 'android'):
                 result = self.in_process('--platform', platform)
                 self.assertEqual(result['summary']['passed'], 2, result)
@@ -543,13 +658,22 @@ time.sleep(60)
             self.addCleanup(thread.join)
             self.addCleanup(server.shutdown)
         for endpoint, mode in [('choose','passed'), ('ok','passed'), ('500','failed'), ('reject','passed'), ('bad','passed')]:
-            result = self.in_process('--cases','A','--upload-token','secret','--upload-url',
-                                     f'http://127.0.0.1:{port}/{endpoint}', mode=mode)
+            with redirect_stderr(io.StringIO()) as diagnostics:
+                result = self.in_process('--cases', 'A', '--upload-token', 'secret', '--upload-url',
+                                         f'http://127.0.0.1:{port}/{endpoint}', mode=mode)
+            self.assertEqual('Runner receipt upload failed' in diagnostics.getvalue(),
+                             endpoint not in ('ok', 'choose'))
             case = result['cases'][0]
             self.assertEqual(case['status'], mode, result)
-            self.assertEqual(presigns, [f"/{endpoint}/presign"] * 2)
+            self.assertEqual(presigns, [f"/{endpoint}/presign"] * 3)
             presigns.clear()
-            self.assertEqual(len(received), 2)
+            self.assertEqual(len(received), 3)
+            auth, receipt = received.pop()
+            self.assertEqual(auth, 'Bearer secret')
+            self.assertEqual(receipt['case_id'], b'_run')
+            self.assertEqual(receipt['name'], b'_runner_result.json')
+            self.assertEqual(receipt['mime'], b'application/json')
+            self.assertEqual(receipt['file'], json.dumps(result, separators=(',', ':')).encode())
             for (auth, fields), mime in zip(received, [b'image/png', b'application/zip']):
                 self.assertEqual(auth, 'Bearer secret')
                 self.assertEqual(set(fields), {'case_id','name','mime','sha256','file'})

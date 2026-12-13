@@ -1,15 +1,21 @@
 """Shared immutable inputs and a disposable checkout for each invocation."""
 
-import fcntl
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
+
+
+try:
+    import fcntl
+except ImportError as exc:
+    raise RuntimeError("mino-runner requires POSIX file locking (fcntl)") from exc
 
 
 class Cancelled(Exception):
@@ -79,13 +85,14 @@ class RunControl:
 
 
 @contextmanager
-def locked(root, key, control):
+def locked(root, key, control, *, shared=False):
+    mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
     root.mkdir(parents=True, exist_ok=True)
     with (root / f"{key}.lock").open("a") as lock:
         while True:
             control.remaining()
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lock, mode | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 time.sleep(0.05)
@@ -121,12 +128,63 @@ def lock_digest(project):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def prune_dep_caches(cache_dir, keep_key, max_entries=None):
+    if max_entries is None:
+        try:
+            max_entries = int(os.getenv("MINO_RUNNER_MAX_DEP_CACHES", "8"))
+        except ValueError:
+            max_entries = 8
+    root = cache_dir / "deps"
+    # Serialize scans so concurrent pruners don't each evict the same excess count.
+    with (root / ".prune.lock").open("a") as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        entries = sorted(
+            (p.stat().st_mtime_ns, p) for p in root.iterdir()
+            if re.fullmatch("[0-9a-f]{64}", p.name) and not p.is_symlink() and p.is_dir()
+        )
+        excess = len(entries) - max(1, max_entries)
+        for modified, entry in entries:
+            if excess <= 0:
+                break
+            if entry.name == keep_key:
+                continue
+            with (root / f"{entry.name}.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                if entry.stat().st_mtime_ns == modified:
+                    shutil.rmtree(entry)
+                    excess -= 1
+
+
+@contextmanager
 def link_dependencies(cache, project, digest, control):
     root = cache / "deps"
     target = root / digest
     modules = target / "node_modules"
-    with locked(root, digest, control):
-        if not modules.is_dir():
+    while True:
+        # Hold a shared lock through execution. Other runs may use the same install.
+        with locked(root, digest, control, shared=True):
+            if modules.is_dir():
+                link = project / "node_modules"
+                if link.is_symlink() or not link.is_dir():
+                    link.unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(link)
+                link.symlink_to(modules.resolve(), target_is_directory=True)
+                os.utime(target, None)
+                prune_dep_caches(cache, digest)
+                yield modules
+                return
+
+        # Recheck after taking the writer lock, then reacquire a reader lock above.
+        with locked(root, digest, control):
+            if modules.is_dir():
+                continue
             with tempfile.TemporaryDirectory(dir=root) as tmp:
                 stage = Path(tmp)
                 for name in ("package.json", "package-lock.json"):
@@ -136,5 +194,3 @@ def link_dependencies(cache, project, digest, control):
                 # npm may omit this directory for a dependency-free project.
                 (stage / "node_modules").mkdir(exist_ok=True)
                 stage.rename(target)
-    (project / "node_modules").symlink_to(modules.resolve(), target_is_directory=True)
-    return modules

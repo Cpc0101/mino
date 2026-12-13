@@ -2,6 +2,7 @@
 
 import hashlib
 from http.client import HTTPException
+from io import BytesIO
 import json
 import os
 import shutil
@@ -26,12 +27,6 @@ def _ssl_context():
             if os.path.isfile(candidate):
                 ctx.load_verify_locations(cafile=candidate)
                 break
-        else:
-            try:
-                import certifi  # type: ignore
-                ctx.load_verify_locations(cafile=certifi.where())
-            except ImportError:
-                pass
     return ctx
 
 
@@ -42,7 +37,7 @@ def _post(url, token, body, headers, control, *, require_200=False):
     req = Request(url, data=body, headers=headers, method="POST")
     if token:
         req.add_header("Authorization", "Bearer " + token)
-    with _http.open(req, timeout=min(30, control.remaining())) as response:
+    with _http.open(req, timeout=min(180, control.remaining())) as response:
         if require_200 and response.status != 200:
             raise ValueError(f"Unexpected upload response: HTTP {response.status}")
         result = json.load(response)
@@ -55,6 +50,13 @@ def _chunks(stream, control):
     while data := stream.read(65536):
         control.remaining()
         yield data
+
+
+def upload_bytes(url, token, case_id, name, mime, payload, control):
+    meta = dict(name=name, mime=mime, size=len(payload),
+                sha256=hashlib.sha256(payload).hexdigest())
+    with BytesIO(payload) as stream:
+        return upload(url, token, case_id, meta, stream, control)
 
 
 def upload(url, token, case_id, meta, stream, control):
@@ -77,7 +79,7 @@ def upload(url, token, case_id, meta, stream, control):
         if put.type not in ("http", "https"):
             raise ValueError("Expected an HTTP(S) upload URL")
         put.add_header("Content-Length", str(meta["size"]))
-        with _http.open(put, timeout=min(30, control.remaining())) as response:
+        with _http.open(put, timeout=min(180, control.remaining())) as response:
             if not 200 <= response.status < 300:
                 raise ValueError(f"PUT failed: HTTP {response.status}")
         data = _post(urljoin(url, plan["commit_url"]), token, b"{}", headers, control)

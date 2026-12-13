@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 
+from . import uploader
 from .cache import Cancelled, DeadlineExceeded, RunControl
 from .executor import execute, new_case
 
@@ -115,7 +116,15 @@ def main(argv=None):
             except OSError as exc:
                 print(exc, file=sys.stderr)
                 result["framework_status"] = "error"
-        print("MINO_RUNNER_RESULT_JSON:" + json.dumps(result, separators=(",", ":")), flush=True)
+        receipt = json.dumps(result, separators=(",", ":"))
+        if args.upload_url and not control.cancelled:
+            try:
+                uploader.upload_bytes(args.upload_url, args.upload_token, "_run",
+                                      "_runner_result.json", "application/json",
+                                      receipt.encode("utf-8"), control)
+            except Exception as exc:
+                print(f"Runner receipt upload failed: {exc}", file=sys.stderr)
+        print("MINO_RUNNER_RESULT_JSON:" + receipt, flush=True)
         return int(result["framework_status"] != "completed" or counts["passed"] != len(cases))
     finally:
         for sig, handler in handlers.items():

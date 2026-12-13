@@ -52,16 +52,23 @@ each mirror update and lockfile install. Missing revisions are fetched on demand
 A detached checkout links to the dependency directory. A miss runs
 `npm ci --ignore-scripts --no-audit --no-fund` with both manifests in staging,
 then publishes the directory by atomic rename. Use separate caches for
-incompatible Node versions or architectures.
+incompatible Node versions or architectures. The runner replaces any existing
+`node_modules` in the checkout. It keeps up to `MINO_RUNNER_MAX_DEP_CACHES`
+dependency installs (default 8), pruning the least recently used first.
+Active installs stay locked and may temporarily exceed the limit.
 
 For iOS and Android, the runner uses `APPIUM_URL` if set. Otherwise it starts
 Appium on a dynamically chosen port and polls `/status`. It creates one W3C
 session with XCUITest or UiAutomator2 and sets `APPIUM_SESSION_URL`. Cleanup
 attempts DELETE on the session and stops any server the runner started.
+Each session gets a separate driver port. iOS sessions also get a temporary
+derived data directory. Local startup errors include up to 500 bytes of stderr.
 SIGTERM, SIGINT and timeouts terminate active child process groups with TERM
 and escalate to KILL after a short grace period.
 
-Playwright receives `MINO_RUN_ID`, `MINO_PLATFORM` and `MINO_RECEIPT_PATH`.
+Playwright receives `CI=1`, `MINO_RUN_ID`, `MINO_PLATFORM`, `MINO_RECEIPT_PATH`
+and the configured target variables. Inherited variables are limited to paths,
+locale, TLS certificates and proxy settings.
 The runner appends `test <specs...> --workers=1 --retries=0 --trace=retain-on-failure
 --forbid-only --reporter=<temporary.cjs>`. The reporter records each test's file,
 status, duration, nested expect steps, errors and supported attachments.
@@ -86,6 +93,10 @@ The runner verifies the returned SHA-256 and size.
 The JSON response must have `ok: true` and a `data` object with `artifact_id`,
 `name`, `mime`, `sha256`, `size` and `url`. Upload problems populate
 `upload_errors` independently of the test verdict.
+
+With uploads enabled, the runner also attempts to upload the complete compact
+result as `_runner_result.json` under case ID `_run` unless cancelled. Receipt
+upload failures go to stderr and leave the result unchanged.
 
 Stdout includes one line beginning with `MINO_RUNNER_RESULT_JSON:` immediately
 followed by compact JSON. This example shows the same object formatted for reading.
@@ -117,5 +128,5 @@ arguments exit 2 before execution.
 
 Run `PYTHONPATH=runner python3 -m unittest discover -s runner/tests -v` from
 the repository root. Tests use local Git fixtures and fake tools. Node runs the
-reporter test when available. If TCP binding is prohibited, HTTP tests use
+reporter and environment tests when available. If TCP binding is prohibited, HTTP tests use
 socket pairs and port allocation is checked with a mock socket.

@@ -13,6 +13,12 @@ from .cache import checkout, link_dependencies, lock_digest
 from .uploader import collect
 
 
+SAFE_ENV = (
+    "PATH", "HOME", "TMPDIR", "TEMP", "USERPROFILE", "SYSTEMROOT",
+    "PLAYWRIGHT_BROWSERS_PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "CI",
+)
+
 REPORTER = r"""
 const fs = require('node:fs'), path = require('node:path');
 const out = process.env.MINO_RECEIPT_PATH;
@@ -153,8 +159,10 @@ def execute(args, result, control):
         selected = select_specs(project, result["cases"])
         if not selected:
             return
-        modules = link_dependencies(cache, project, digest, control)
-        with tempfile.TemporaryDirectory(prefix="mino-report-") as tmp:
+        with (
+            link_dependencies(cache, project, digest, control) as modules,
+            tempfile.TemporaryDirectory(prefix="mino-report-") as tmp,
+        ):
             reporter = Path(tmp) / "reporter.cjs"
             reporter.write_text(REPORTER, encoding="utf-8")
             receipt = Path(tmp) / "receipt.json"
@@ -162,9 +170,9 @@ def execute(args, result, control):
                    ["node", modules / "@playwright/test/cli.js"])
             cmd.extend(["test", *selected, "--workers=1", "--retries=0",
                         "--trace=retain-on-failure", "--forbid-only", f"--reporter={reporter}"])
-            env = dict(os.environ, MINO_RUN_ID=args.run_id, MINO_PLATFORM=args.platform,
-                       MINO_RECEIPT_PATH=str(receipt))
-            env.pop("MINO_UPLOAD_TOKEN", None)
+            env = {key: os.environ[key] for key in SAFE_ENV if key in os.environ}
+            env.update(MINO_RUN_ID=args.run_id, MINO_PLATFORM=args.platform,
+                       MINO_RECEIPT_PATH=str(receipt), CI="1")
             for key, value in {"BASE_URL": args.base_url, "APP_BUNDLE_ID": args.bundle_id,
                                "DEVICE_SN": args.device_sn}.items():
                 if value:
@@ -172,7 +180,9 @@ def execute(args, result, control):
             session = (nullcontext({}) if args.platform == "web" else
                        appium_session(args.platform, args.device_sn, args.bundle_id, control))
             with session as extra:
-                code = control.run(cmd, cwd=project, env=env | extra, check=False)
+                if "APPIUM_SESSION_URL" in extra:
+                    env["APPIUM_SESSION_URL"] = extra["APPIUM_SESSION_URL"]
+                code = control.run(cmd, cwd=project, env=env, check=False)
             grouped, errors, status = read_receipt(receipt, project, selected)
             for file, case in selected.items():
                 summarize_case(case, grouped[file])
