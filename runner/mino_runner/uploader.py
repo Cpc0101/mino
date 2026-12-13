@@ -1,15 +1,80 @@
-"""Stream multipart uploads, or preserve artifacts outside the checkout."""
+"""Stream direct or multipart uploads, or preserve artifacts outside the checkout."""
 
 import hashlib
 from http.client import HTTPException
 import json
 import shutil
 import tempfile
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.parse import urljoin
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    # A redirect could forward credentials or turn a POST into a GET.
+    def redirect_request(self, *args):
+        return None
+
+
+_http = build_opener(_NoRedirect)
+
+
+def _post(url, token, body, headers, control, *, require_200=False):
+    req = Request(url, data=body, headers=headers, method="POST")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    with _http.open(req, timeout=min(30, control.remaining())) as response:
+        if require_200 and response.status != 200:
+            raise ValueError(f"Unexpected upload response: HTTP {response.status}")
+        result = json.load(response)
+    if result.get("ok") is not True:
+        raise ValueError(f"Upload rejected: {result.get('error', 'ok was not true')}")
+    return result["data"]
+
+
+def _chunks(stream, control):
+    while data := stream.read(65536):
+        control.remaining()
+        yield data
+
+
 def upload(url, token, case_id, meta, stream, control):
+    headers = {"Content-Type": "application/json"}
+    fields = {key: meta[key] for key in ("name", "mime", "sha256", "size")}
+    body = json.dumps({"case_id": case_id, **fields}).encode()
+    try:
+        plan = _post(url.rstrip("/") + "/presign", token, body, headers, control, require_200=True)
+    except HTTPError as exc:
+        exc.close()
+        if exc.code not in (404, 405):
+            raise
+        plan = {"mode": "multipart"}
+
+    if plan["mode"] == "presigned_put":
+        if not plan["commit_url"]:
+            raise ValueError("Missing commit URL")
+        put = Request(plan["upload_url"], data=_chunks(stream, control),
+                      headers=plan.get("headers") or {}, method="PUT")
+        if put.type not in ("http", "https"):
+            raise ValueError("Expected an HTTP(S) upload URL")
+        put.add_header("Content-Length", str(meta["size"]))
+        with _http.open(put, timeout=min(30, control.remaining())) as response:
+            if not 200 <= response.status < 300:
+                raise ValueError(f"PUT failed: HTTP {response.status}")
+        data = _post(urljoin(url, plan["commit_url"]), token, b"{}", headers, control)
+    elif plan["mode"] == "multipart":
+        target = urljoin(url, plan["upload_url"]) if plan.get("upload_url") else url
+        data = _multipart(target, token, case_id, meta, stream, control)
+    else:
+        raise ValueError(f"Unexpected upload mode: {plan['mode']}")
+
+    if data["sha256"] != meta["sha256"] or data["size"] != meta["size"]:
+        raise ValueError("Uploaded digest or size mismatch")
+    return {k: data[k] for k in ("artifact_id", "name", "mime", "sha256", "size", "url")}
+
+
+def _multipart(url, token, case_id, meta, stream, control):
     boundary = uuid4().hex
     fields = {"case_id": case_id, **{k: meta[k] for k in ("name", "mime", "sha256")}}
     prefix = "".join(
@@ -22,24 +87,12 @@ def upload(url, token, case_id, meta, stream, control):
 
     def chunks():
         yield head
-        while data := stream.read(65536):
-            control.remaining()
-            yield data
+        yield from _chunks(stream, control)
         yield tail
 
     headers = {"Content-Type": f"multipart/form-data; boundary={boundary}",
                "Content-Length": str(len(head) + meta["size"] + len(tail))}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    req = Request(url, data=chunks(), headers=headers, method="POST")
-    with urlopen(req, timeout=min(30, control.remaining())) as response:
-        result = json.load(response)
-    if result.get("ok") is not True:
-        raise ValueError(f"Upload rejected: {result.get('error', 'ok was not true')}")
-    data = result["data"]
-    if data["sha256"] != meta["sha256"] or data["size"] != meta["size"]:
-        raise ValueError("Uploaded digest or size mismatch")
-    return {k: data[k] for k in ("artifact_id", "name", "mime", "sha256", "size", "url")}
+    return _post(url, token, chunks(), headers, control)
 
 
 def collect(case, attachments, project, url, token, control):

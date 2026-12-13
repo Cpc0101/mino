@@ -74,8 +74,15 @@ A skip prevents a pass even when other tests in the case passed.
 PNG, ZIP, JSON and HTML attachments are hashed with SHA-256. In local mode
 the runner leaves copies in the system temporary directory for the caller to
 remove. Metadata contains `name`, `mime`, `sha256`, `size` and `path`.
-With an upload URL, each multipart POST carries `case_id`, `name`, `mime`,
-`sha256` and a binary `file` part, with Bearer authorization if a token is set.
+
+With an upload URL, the runner POSTs metadata and `case_id` to `<upload-url>/presign`.
+For `presigned_put`, it streams the file directly to S3/COS without a temporary
+copy or Mino token, then POSTs `{}` to the commit URL. For `multipart`, it sends
+`case_id`, `name`, `mime`, `sha256` and a binary `file` to the supplied or original
+upload URL. A 404 or 405 from presign also uses the original multipart endpoint.
+Only Mino requests use the configured Bearer token.
+
+The runner verifies the returned SHA-256 and size.
 The JSON response must have `ok: true` and a `data` object with `artifact_id`,
 `name`, `mime`, `sha256`, `size` and `url`. Upload problems populate
 `upload_errors` independently of the test verdict.

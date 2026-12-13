@@ -24,6 +24,7 @@ from mino_runner.appium_session import appium_session, free_port
 from mino_runner.cli import main
 from mino_runner.cache import Cancelled, checkout, RunControl, stop_group
 from mino_runner.executor import REPORTER
+from mino_runner.uploader import collect
 
 CLI = [sys.executable, "-m", "mino_runner"]
 FAKE = """
@@ -347,7 +348,8 @@ if os.getenv('MODE') == 'npmfail': sys.exit(1)
 
             def handle():
                 with server:
-                    handler(server, address, None)
+                    target = handler[address[1]] if isinstance(handler, dict) else handler
+                    target(server, address, None)
 
             thread = threading.Thread(target=handle, daemon=True)
             thread.start()
@@ -407,8 +409,92 @@ time.sleep(60)
                     raise ValueError('inside')
             self.check_events('ios')
 
+    def test_presigned_upload(self):
+        calls = []
+        payload = bytes(range(256)) * 600
+        (self.project / 'file.zip').write_bytes(payload)
+        item = dict(path='file.zip', name='archive', mime='application/zip')
+        meta = dict(name='archive', mime='application/zip', size=len(payload),
+                    sha256=hashlib.sha256(payload).hexdigest())
+        artifact = dict(meta, artifact_id='id', url='https://example.invalid/file')
+
+        class Storage(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_PUT(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                calls.append((self.path, self.headers.get('Authorization'),
+                              self.headers.get('X-Signed'), body))
+                self.send_response(403 if scenario == 'put' else 204)
+                self.end_headers()
+
+        class API(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                calls.append((self.path, self.headers.get('Authorization'),
+                              self.headers.get_content_type(), json.loads(body)))
+                if self.path == '/api/upload/presign':
+                    if scenario == 'presign':
+                        self.send_error(401)
+                        return
+                    data = dict(mode='unknown' if scenario == 'mode' else 'presigned_put',
+                                upload_url=f'http://127.0.0.1:{storage_port}/obj?sig=abc',
+                                headers={'X-Signed': 'yes'}, commit_url='commit')
+                elif self.path == '/api/commit':
+                    if scenario == 'commit':
+                        self.send_error(404)
+                        return
+                    data = artifact.copy()
+                    if scenario in ('sha256', 'size'):
+                        data[scenario] = 0
+                else:
+                    self.send_error(400)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(dict(ok=scenario != 'reject', data=data)).encode())
+
+        try:
+            api = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), API))
+            storage = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Storage))
+        except PermissionError:
+            api_port, storage_port = 12345, 12346
+            self.socketpair_http({api_port: API, storage_port: Storage})
+        else:
+            api_port, storage_port = api.server_port, storage.server_port
+            for server in (api, storage):
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                self.addCleanup(thread.join)
+                self.addCleanup(server.shutdown)
+
+        expected = [
+            ('/api/upload/presign', 'Bearer secret', 'application/json', dict(meta, case_id='A')),
+            ('/obj?sig=abc', None, 'yes', payload),
+            ('/api/commit', 'Bearer secret', 'application/json', {}),
+        ]
+        for scenario, count in [('ok', 3), ('presign', 1), ('reject', 1), ('mode', 1),
+                                ('put', 2), ('commit', 3), ('sha256', 3), ('size', 3)]:
+            with self.subTest(scenario=scenario), patch.dict(os.environ, no_proxy='*'):
+                calls.clear()
+                case = dict(case_id='A', artifacts=[], upload_errors=[])
+                collect(case, [item], self.project, f'http://127.0.0.1:{api_port}/api/upload',
+                        'secret', RunControl(10))
+                self.assertEqual(calls, expected[:count])
+                if scenario == 'ok':
+                    self.assertEqual(case['upload_errors'], [])
+                    self.assertEqual(case['artifacts'], [artifact])
+                else:
+                    self.assertEqual(case['artifacts'], [])
+                    self.assertEqual(len(case['upload_errors']), 1)
+
     def test_upload(self):
         received = []
+        presigns = []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -416,6 +502,15 @@ time.sleep(60)
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers['Content-Length']))
+                if self.path.endswith('/presign'):
+                    presigns.append(self.path)
+                    if self.path == '/choose/presign':
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(b'{"ok":true,"data":{"mode":"multipart","upload_url":"ok"}}')
+                    else:
+                        self.send_error(404)
+                    return
                 headers = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
                 msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(headers + body)
                 parts = {p.get_param('name', header='content-disposition'): p.get_payload(decode=True)
@@ -447,11 +542,13 @@ time.sleep(60)
             thread.start()
             self.addCleanup(thread.join)
             self.addCleanup(server.shutdown)
-        for endpoint, mode in [('ok','passed'), ('500','failed'), ('reject','passed'), ('bad','passed')]:
+        for endpoint, mode in [('choose','passed'), ('ok','passed'), ('500','failed'), ('reject','passed'), ('bad','passed')]:
             result = self.in_process('--cases','A','--upload-token','secret','--upload-url',
                                      f'http://127.0.0.1:{port}/{endpoint}', mode=mode)
             case = result['cases'][0]
             self.assertEqual(case['status'], mode, result)
+            self.assertEqual(presigns, [f"/{endpoint}/presign"] * 2)
+            presigns.clear()
             self.assertEqual(len(received), 2)
             for (auth, fields), mime in zip(received, [b'image/png', b'application/zip']):
                 self.assertEqual(auth, 'Bearer secret')
@@ -460,7 +557,7 @@ time.sleep(60)
                 self.assertEqual(fields['mime'], mime)
                 self.assertEqual(fields['file'], b'abc'+fields['name'])
             received.clear()
-            if endpoint == 'ok':
+            if endpoint in ('ok', 'choose'):
                 self.assertEqual(case['upload_errors'], [])
                 self.assertEqual([a['artifact_id'] for a in case['artifacts']], ['id','id'])
             else:
