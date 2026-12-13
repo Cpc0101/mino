@@ -1,0 +1,114 @@
+# mino-runner
+
+A single invocation checks out one revision, runs selected Playwright specs, emits a
+versioned result and removes the checkout. There is no daemon or run database.
+The Python package uses only the Python 3.11+ standard library on POSIX systems.
+Git, Node and npm must be on PATH. The project's locked dependencies supply
+`@playwright/test`. Install the browsers or mobile drivers your project uses.
+Run only trusted projects, since their tests execute with the runner's permissions
+and share cached dependencies.
+
+## Usage
+
+From the repository root, with the target project committed in Git:
+
+```sh
+export PYTHONPATH=runner
+python3 -m mino_runner check --json
+python3 -m mino_runner run --run-id example --repo "$PWD" --sha "$(git rev-parse HEAD)" \
+  --platform web --cases SM-05,SM-06 --project-subdir native \
+  --base-url http://127.0.0.1:8080 --result-out results/example.json
+```
+
+An installed package also exposes `mino-runner`. The check command reports paths
+and versions for node, npm, npx, git, appium, adb and xcrun. It checks browser
+directory names in `PLAYWRIGHT_BROWSERS_PATH`, `~/Library/Caches/ms-playwright`
+and `~/.cache/ms-playwright`. Top-level `ready` covers Git, Node and npm.
+Platform estimates also check browser or mobile tooling availability. These
+probes do not launch a browser or validate a connected device.
+
+Run requires `--run-id`, `--repo` (URL or local path), `--sha` (40 hex digits),
+`--platform` (web, ios or android) and `--cases` (comma-separated IDs).
+Whitespace and empty entries are removed and duplicate IDs run once.
+The project defaults to `native`. Each ID must match exactly one
+`<id>.spec.ts` at the project root or anywhere below its `tests/` directory.
+
+| Option | Behavior |
+| --- | --- |
+| `--base-url` | Sets `BASE_URL` |
+| `--bundle-id` | Sets `APP_BUNDLE_ID` and the corresponding mobile capability |
+| `--device-sn` | Sets `DEVICE_SN`, falling back to `FABRIC_DEVICE_SN`, `IOS_UDID`, then `ADB_SERIAL` |
+| `--upload-url`, `--upload-token` | Default to `MINO_UPLOAD_URL`, `MINO_UPLOAD_TOKEN` |
+| `--cache-dir` | Defaults to `~/.cache/mino-runner` |
+| `--timeout` | Positive seconds for the run, default 600. Blocking I/O and cleanup can delay return |
+| `--result-out` | Also write indented JSON, creating parent directories |
+| `--playwright-cmd` | Shell-split executable and arguments replacing `node <cached node_modules>/@playwright/test/cli.js`. No shell is started |
+
+## Execution
+
+The cache holds bare mirrors at `repos/<sha256(repo)>.git` and dependencies at
+`deps/<sha256(package-lock.json)>/node_modules`. Separate file locks serialize
+each mirror update and lockfile install. Missing revisions are fetched on demand.
+A detached checkout links to the dependency directory. A miss runs
+`npm ci --ignore-scripts --no-audit --no-fund` with both manifests in staging,
+then publishes the directory by atomic rename. Use separate caches for
+incompatible Node versions or architectures.
+
+For iOS and Android, the runner uses `APPIUM_URL` if set. Otherwise it starts
+Appium on a dynamically chosen port and polls `/status`. It creates one W3C
+session with XCUITest or UiAutomator2 and sets `APPIUM_SESSION_URL`. Cleanup
+attempts DELETE on the session and stops any server the runner started.
+SIGTERM, SIGINT and timeouts terminate active child process groups with TERM
+and escalate to KILL after a short grace period.
+
+Playwright receives `MINO_RUN_ID`, `MINO_PLATFORM` and `MINO_RECEIPT_PATH`.
+The runner appends `test <specs...> --workers=1 --retries=0 --trace=retain-on-failure
+--forbid-only --reporter=<temporary.cjs>`. The reporter records each test's file,
+status, duration, nested expect steps, errors and supported attachments.
+A missing or malformed receipt, or no matching tests, gives a case error.
+Any failure or timed-out test fails the case. Interrupted tests give an error.
+A skip prevents a pass even when other tests in the case passed.
+
+## Artifacts and results
+
+PNG, ZIP, JSON and HTML attachments are hashed with SHA-256. In local mode
+the runner leaves copies in the system temporary directory for the caller to
+remove. Metadata contains `name`, `mime`, `sha256`, `size` and `path`.
+With an upload URL, each multipart POST carries `case_id`, `name`, `mime`,
+`sha256` and a binary `file` part, with Bearer authorization if a token is set.
+The JSON response must have `ok: true` and a `data` object with `artifact_id`,
+`name`, `mime`, `sha256`, `size` and `url`. Upload problems populate
+`upload_errors` independently of the test verdict.
+
+Stdout includes one line beginning with `MINO_RUNNER_RESULT_JSON:` immediately
+followed by compact JSON. This example shows the same object formatted for reading.
+
+```json
+{
+  "schema_version": 1,
+  "run_id": "example",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "lock_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+  "platform": "web",
+  "framework_status": "completed",
+  "summary": {"total": 1, "passed": 1, "failed": 0, "skipped": 0, "error": 0},
+  "cases": [{
+    "case_id": "SM-05", "status": "passed", "duration_ms": 42,
+    "assertions": [{"title": "expect.toBeVisible", "passed": true, "line": 9, "error": null}],
+    "errors": [], "artifacts": [], "upload_errors": []
+  }]
+}
+```
+
+Framework status is `completed`, `error`, `cancelled` or `timed_out`.
+The lock digest is empty if setup failed before hashing. Case statuses match the
+four summary counters. Run exits 0 only for a completed run with every case
+passed, and 1 otherwise. Check exits 0 when it produces its report. Invalid
+arguments exit 2 before execution.
+
+## Tests
+
+Run `PYTHONPATH=runner python3 -m unittest discover -s runner/tests -v` from
+the repository root. Tests use local Git fixtures and fake tools. Node runs the
+reporter test when available. If TCP binding is prohibited, HTTP tests use
+socket pairs and port allocation is checked with a mock socket.

@@ -1,0 +1,122 @@
+"""Command line and versioned result contract."""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+
+from .cache import Cancelled, DeadlineExceeded, RunControl
+from .executor import execute, new_case
+
+
+def readiness():
+    tools = {}
+    for name in ("node", "npm", "npx", "git", "appium", "adb", "xcrun"):
+        path = shutil.which(name)
+        info = tools[name] = dict(path=path, available=False, version=None)
+        if path:
+            try:
+                flag = "version" if name == "adb" else "--version"
+                probe = subprocess.run([path, flag], capture_output=True, text=True,
+                                       errors="replace", timeout=5)
+                info["available"] = probe.returncode == 0
+                info["version"] = (probe.stdout or probe.stderr).strip().split("\n")[0]
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                info["error"] = str(exc)
+    caches = []
+    for raw in dict.fromkeys([os.getenv("PLAYWRIGHT_BROWSERS_PATH"),
+                              "~/Library/Caches/ms-playwright", "~/.cache/ms-playwright"]):
+        if not raw:
+            continue
+        path = Path(raw).expanduser()
+        try:
+            browsers = sorted(p.name for p in path.iterdir() if p.is_dir()
+                              and p.name.startswith(("chromium", "firefox", "webkit")))
+        except OSError:
+            browsers = []
+        caches.append(dict(path=str(path), exists=path.is_dir(), browsers=browsers))
+    available = any(c["browsers"] for c in caches)
+    core = all(tools[n]["available"] for n in ("node", "git", "npm"))
+    return dict(tools=tools, playwright=dict(caches=caches, available=available),
+                ready=core, platforms=dict(web=core and available, **{
+                    p: core and tools[n]["available"] and
+                    (bool(os.getenv("APPIUM_URL")) or tools["appium"]["available"])
+                    for p, n in (("ios", "xcrun"), ("android", "adb"))}))
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(prog="mino-runner")
+    subs = parser.add_subparsers(dest="command", required=True)
+    subs.add_parser("check").add_argument("--json", action="store_true")
+    run = subs.add_parser("run")
+    for name in ("run-id", "repo", "sha", "cases"):
+        run.add_argument("--" + name, required=True)
+    run.add_argument("--platform", required=True, choices=["web", "ios", "android"])
+    run.add_argument("--project-subdir", default="native")
+    run.add_argument("--base-url")
+    run.add_argument("--bundle-id")
+    run.add_argument("--device-sn", default=os.getenv("FABRIC_DEVICE_SN") or
+                     os.getenv("IOS_UDID") or os.getenv("ADB_SERIAL"))
+    for key in ("url", "token"):
+        run.add_argument("--upload-" + key, default=os.getenv("MINO_UPLOAD_" + key.upper()))
+    run.add_argument("--cache-dir", type=Path, default=Path("~/.cache/mino-runner"))
+    run.add_argument("--result-out", type=Path)
+    run.add_argument("--timeout", type=float, default=600)
+    run.add_argument("--playwright-cmd")
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        if not re.fullmatch("[a-fA-F0-9]{40}", args.sha):
+            run.error("--sha must be a 40-character hexadecimal commit SHA")
+        args.cases = list(dict.fromkeys(s.strip() for s in args.cases.split(",") if s.strip()))
+        if not args.cases or any("/" in s or "\x00" in s for s in args.cases):
+            run.error("--cases requires at least one valid case ID without path separators")
+        if not math.isfinite(args.timeout) or args.timeout <= 0:
+            run.error("--timeout must be finite and positive")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.command == "check":
+        print(json.dumps(readiness(), indent=2))
+        return 0
+    control = RunControl(args.timeout)
+    cases = [new_case(name) for name in args.cases]
+    result = dict(schema_version=1, run_id=args.run_id, revision=args.sha, lock_sha256="",
+                  platform=args.platform, framework_status="completed", summary={}, cases=cases)
+    handlers = {s: signal.signal(s, control.cancel) for s in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        try:
+            execute(args, result, control)
+            control.remaining()
+        except Exception as exc:
+            if control.cancelled or isinstance(exc, Cancelled):
+                result["framework_status"] = "cancelled"
+            elif isinstance(exc, DeadlineExceeded) or control.expired():
+                result["framework_status"] = "timed_out"
+            else:
+                result["framework_status"] = "error"
+            for case in cases:
+                if not case["errors"]:
+                    case["errors"].append(str(exc) or type(exc).__name__)
+        counts = {k: sum(c["status"] == k for c in cases)
+                  for k in ("passed", "failed", "skipped", "error")}
+        result["summary"] = dict(total=len(cases), **counts)
+        if args.result_out:
+            try:
+                args.result_out.parent.mkdir(parents=True, exist_ok=True)
+                args.result_out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            except OSError as exc:
+                print(exc, file=sys.stderr)
+                result["framework_status"] = "error"
+        print("MINO_RUNNER_RESULT_JSON:" + json.dumps(result, separators=(",", ":")), flush=True)
+        return int(result["framework_status"] != "completed" or counts["passed"] != len(cases))
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
