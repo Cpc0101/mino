@@ -17,7 +17,7 @@ REPORTER = r"""
 const fs = require('node:fs'), path = require('node:path');
 const out = process.env.MINO_RECEIPT_PATH;
 const allowed = new Set(['image/png','application/zip','application/json','text/html']);
-const message = e => String(e.message || e.stack || e.value || e);
+const message = e => String(e.message || e.stack || e.value || e).replace(/\x1b\[[0-9;]*m/g, '');
 module.exports = class Reporter {
   tests = [];
   errors = [];
