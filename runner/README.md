@@ -8,6 +8,14 @@ Git, Node and npm must be on PATH. The project's locked dependencies supply
 Run only trusted projects, since their tests execute with the runner's permissions
 and share cached dependencies.
 
+## Installation
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Cpc0101/mino/main/runner/install.sh | bash
+```
+
+Or install directly from this repository with `pipx`, `uv tool`, or `python3 -m pip install ./runner`.
+
 ## Usage
 
 From the repository root, with the target project committed in Git:
@@ -21,7 +29,8 @@ python3 -m mino_runner run --run-id example --repo "$PWD" --sha "$(git rev-parse
 ```
 
 An installed package also exposes `mino-runner`. The check command reports paths
-and versions for node, npm, npx, git, appium, adb and xcrun. It checks browser
+and versions for node, npm, npx, git, appium, adb and xcrun, plus available iOS
+simulators from `xcrun simctl list devices available -j` when xcrun is present. It checks browser
 directory names in `PLAYWRIGHT_BROWSERS_PATH`, `~/Library/Caches/ms-playwright`
 and `~/.cache/ms-playwright`. Top-level `ready` covers Git, Node and npm.
 Platform estimates also check browser or mobile tooling availability. These
@@ -37,7 +46,7 @@ The project defaults to `native`. Each ID must match exactly one
 | --- | --- |
 | `--base-url` | Sets `BASE_URL` |
 | `--bundle-id` | Sets `APP_BUNDLE_ID` and the corresponding mobile capability |
-| `--device-sn` | Sets `DEVICE_SN`, falling back to `FABRIC_DEVICE_SN`, `IOS_UDID`, then `ADB_SERIAL` |
+| `--device-sn` | Normalizes Fabric `<node_id>:` prefixes (preserving raw UDIDs and `host:port` ADB TCP serials) and sets `DEVICE_SN`, `MINO_DEVICE_SN`, `APPIUM_UDID`, and `IOS_UDID`/`SIMULATOR_UDID` or `ANDROID_SERIAL`; defaults to `FABRIC_DEVICE_SN`, `MINO_DEVICE_SN`, `IOS_UDID`, `SIMULATOR_UDID`, `ANDROID_SERIAL`, then `ADB_SERIAL` |
 | `--upload-url`, `--upload-token` | Default to `MINO_UPLOAD_URL`, `MINO_UPLOAD_TOKEN` |
 | `--cache-dir` | Defaults to `~/.cache/mino-runner` |
 | `--timeout` | Positive seconds for the run, default 600. Blocking I/O and cleanup can delay return |

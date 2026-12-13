@@ -17,11 +17,13 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 from unittest.mock import patch
 
-from mino_runner.appium_session import appium_session, free_port
-from mino_runner.cli import main
+import mino_runner
+from mino_runner.appium_session import appium_session, free_port, mobile_device_env, normalize_device_sn
+from mino_runner.cli import main, parse_args
 from mino_runner.cache import Cancelled, checkout, link_dependencies, RunControl, stop_group
 from mino_runner.executor import REPORTER
 from mino_runner.uploader import collect
@@ -727,3 +729,186 @@ assert cli.parts[-4:] == ('node_modules','@playwright','test','cli.js')
 """ + FAKE)
         result = self.invoke('--playwright-cmd', '', '--cases', 'B')
         self.assertEqual(result['summary']['passed'], 1, result)
+
+    def test_device_sn_normalization(self):
+        cases = [
+            (None, None),
+            ('', None),
+            ('   ', None),
+            ('C6F1BAD9-1234-5678-90AB-CDEF12345678', 'C6F1BAD9-1234-5678-90AB-CDEF12345678'),
+            ('local:C6F1BAD9-1234-5678-90AB-CDEF12345678', 'C6F1BAD9-1234-5678-90AB-CDEF12345678'),
+            ('nodeA:RF8M12345', 'RF8M12345'),
+            ('mac-studio-01:emulator-5554', 'emulator-5554'),
+            ('nodeA:192.168.1.10:5555', '192.168.1.10:5555'),
+            ('192.168.1.10:5555', '192.168.1.10:5555'),
+            ('127.0.0.1:5555', '127.0.0.1:5555'),
+            ('localhost:5555', 'localhost:5555'),
+            ('phone.local:37215', 'phone.local:37215'),
+            ('[::1]:5555', '[::1]:5555'),
+            ('aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:ff'),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_device_sn(raw), expected)
+
+        with patch.dict(os.environ, {'FABRIC_DEVICE_SN': 'local:C6F1BAD9-1111-2222-3333-444455556666'}, clear=False):
+            parsed = parse_args(['run', '--run-id', 'r1', '--repo', str(self.repo), '--sha', self.sha,
+                                 '--platform', 'ios', '--cases', 'A'])
+            self.assertEqual(parsed.device_sn, 'C6F1BAD9-1111-2222-3333-444455556666')
+        parsed_tcp = parse_args(['run', '--run-id', 'r1', '--repo', str(self.repo), '--sha', self.sha,
+                                 '--platform', 'android', '--cases', 'A', '--device-sn', '192.168.1.10:5555'])
+        self.assertEqual(parsed_tcp.device_sn, '192.168.1.10:5555')
+
+    def test_mobile_env_passing_and_normalized_appium_udid(self):
+        self.assertEqual(
+            mobile_device_env('ios', 'local:C6F1BAD9-AAAA'),
+            {
+                'DEVICE_SN': 'C6F1BAD9-AAAA',
+                'MINO_DEVICE_SN': 'C6F1BAD9-AAAA',
+                'APPIUM_UDID': 'C6F1BAD9-AAAA',
+                'IOS_UDID': 'C6F1BAD9-AAAA',
+                'SIMULATOR_UDID': 'C6F1BAD9-AAAA',
+            },
+        )
+        self.assertEqual(
+            mobile_device_env('android', 'nodeA:RF8M12345'),
+            {
+                'DEVICE_SN': 'RF8M12345',
+                'MINO_DEVICE_SN': 'RF8M12345',
+                'APPIUM_UDID': 'RF8M12345',
+                'ANDROID_SERIAL': 'RF8M12345',
+            },
+        )
+        self.assertEqual(
+            mobile_device_env('android', '192.168.1.10:5555'),
+            {
+                'DEVICE_SN': '192.168.1.10:5555',
+                'MINO_DEVICE_SN': '192.168.1.10:5555',
+                'APPIUM_UDID': '192.168.1.10:5555',
+                'ANDROID_SERIAL': '192.168.1.10:5555',
+            },
+        )
+
+        # Verify appium_session strips node prefix before setting appium:udid and yields mobile env vars.
+        executable(self.root/'appium', 'import time; time.sleep(60)')
+        scenarios = [
+            ('ios', 'local:C6F1BAD9-BBBB', 'C6F1BAD9-BBBB', 'IOS_UDID'),
+            ('android', 'nodeA:RF8M12345', 'RF8M12345', 'ANDROID_SERIAL'),
+            ('android', '192.168.1.10:5555', '192.168.1.10:5555', 'ANDROID_SERIAL'),
+        ]
+        with (
+            patch.dict(os.environ, self.env),
+            patch('mino_runner.appium_session.free_port', side_effect=[12345, 12346] * len(scenarios)),
+            patch('mino_runner.appium_session.request',
+                  side_effect=[{'ready': True}, {'sessionId': 'abc'}, None] * len(scenarios)) as req,
+        ):
+            for platform, raw_sn, expected_udid, platform_key in scenarios:
+                with self.subTest(platform=platform, raw_sn=raw_sn):
+                    with appium_session(platform, raw_sn, 'demo', RunControl(5)) as extra:
+                        caps = req.call_args.args[3]['capabilities']['alwaysMatch']
+                        self.assertEqual(caps['appium:udid'], expected_udid)
+                        self.assertEqual(extra['MINO_DEVICE_SN'], expected_udid)
+                        self.assertEqual(extra['APPIUM_UDID'], expected_udid)
+                        self.assertEqual(extra[platform_key], expected_udid)
+                        if platform == 'ios':
+                            self.assertEqual(extra['SIMULATOR_UDID'], expected_udid)
+
+        # Verify end-to-end child process receives normalized mobile env vars from executor.
+        inspector = self.root / 'inspect_env'
+        executable(inspector, """
+import json, os, sys
+from pathlib import Path
+root = Path(__file__).parent
+keys = ['DEVICE_SN', 'MINO_DEVICE_SN', 'APPIUM_UDID', 'IOS_UDID', 'SIMULATOR_UDID', 'ANDROID_SERIAL', 'APPIUM_SESSION_URL']
+(root / 'child_env.json').write_text(json.dumps({k: os.environ.get(k) for k in keys}))
+Path(os.environ['MINO_RECEIPT_PATH']).write_text(json.dumps({'tests': [{
+    'file': sys.argv[2], 'status': 'passed', 'duration_ms': 1, 'assertions': [], 'errors': [], 'attachments': []
+}]}))
+""")
+        with (
+            patch('mino_runner.appium_session.free_port', side_effect=[12345, 12346, 12347, 12348]),
+            patch('mino_runner.appium_session.request',
+                  side_effect=[{'ready': True}, {'sessionId': 'sess1'}, None,
+                               {'ready': True}, {'sessionId': 'sess2'}, None]),
+        ):
+            res_ios = self.in_process(
+                '--platform', 'ios', '--cases', 'A',
+                '--device-sn', 'local:C6F1BAD9-CCCC',
+                '--playwright-cmd', shlex.quote(str(inspector)),
+            )
+            self.assertEqual(res_ios['summary']['passed'], 1, res_ios)
+            env_ios = json.loads((self.root / 'child_env.json').read_text())
+            self.assertEqual(env_ios['DEVICE_SN'], 'C6F1BAD9-CCCC')
+            self.assertEqual(env_ios['MINO_DEVICE_SN'], 'C6F1BAD9-CCCC')
+            self.assertEqual(env_ios['APPIUM_UDID'], 'C6F1BAD9-CCCC')
+            self.assertEqual(env_ios['IOS_UDID'], 'C6F1BAD9-CCCC')
+            self.assertEqual(env_ios['SIMULATOR_UDID'], 'C6F1BAD9-CCCC')
+            self.assertTrue(env_ios['APPIUM_SESSION_URL'].endswith('/session/sess1'))
+
+            res_android = self.in_process(
+                '--platform', 'android', '--cases', 'A',
+                '--device-sn', 'nodeA:RF8M99999',
+                '--playwright-cmd', shlex.quote(str(inspector)),
+            )
+            self.assertEqual(res_android['summary']['passed'], 1, res_android)
+            env_android = json.loads((self.root / 'child_env.json').read_text())
+            self.assertEqual(env_android['DEVICE_SN'], 'RF8M99999')
+            self.assertEqual(env_android['MINO_DEVICE_SN'], 'RF8M99999')
+            self.assertEqual(env_android['APPIUM_UDID'], 'RF8M99999')
+            self.assertEqual(env_android['ANDROID_SERIAL'], 'RF8M99999')
+            self.assertTrue(env_android['APPIUM_SESSION_URL'].endswith('/session/sess2'))
+
+    def test_check_reports_simulators_and_mobile_tools(self):
+        for name in ('node', 'npm', 'git', 'adb', 'npx', 'appium'):
+            executable(self.root / name, "print('v2.0.0')")
+        executable(self.root / 'xcrun', """
+import json, sys
+if sys.argv[1:] == ['--version']:
+    print('xcrun version 72.')
+elif sys.argv[1:] == ['simctl', 'list', 'devices', 'available', '-j']:
+    print(json.dumps({
+        'devices': {
+            'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+                {'udid': 'SIM-SHUTDOWN', 'name': 'iPhone 16', 'state': 'Shutdown', 'isAvailable': True},
+                {'udid': 'SIM-BOOTED', 'name': 'iPhone 16 Pro', 'state': 'Booted', 'isAvailable': True},
+                {'udid': 'SIM-UNAVAIL', 'name': 'Old', 'state': 'Shutdown', 'isAvailable': False},
+            ]
+        }
+    }))
+else:
+    sys.exit(1)
+""")
+        (self.root / 'chromium-99').mkdir()
+        env = dict(self.env, PATH=str(self.root), PLAYWRIGHT_BROWSERS_PATH=str(self.root))
+        report = json.loads(subprocess.check_output(CLI + ['check', '--json'], env=env))
+        self.assertTrue(report['ready'])
+        self.assertTrue(report['platforms']['web'])
+        self.assertTrue(report['platforms']['ios'])
+        self.assertTrue(report['platforms']['android'])
+        self.assertTrue(report['tools']['appium']['available'])
+        self.assertTrue(report['tools']['adb']['available'])
+        self.assertTrue(report['tools']['xcrun']['available'])
+        self.assertEqual(report['simulators'], [
+            {'udid': 'SIM-BOOTED', 'name': 'iPhone 16 Pro', 'state': 'Booted', 'runtime': 'iOS-18-0'},
+            {'udid': 'SIM-SHUTDOWN', 'name': 'iPhone 16', 'state': 'Shutdown', 'runtime': 'iOS-18-0'},
+        ])
+
+    def test_package_metadata_and_installer(self):
+        runner_dir = Path(__file__).resolve().parents[1]
+        repo_dir = runner_dir.parent
+        pyproject = tomllib.loads((runner_dir / 'pyproject.toml').read_text(encoding='utf-8'))
+        project = pyproject['project']
+        self.assertEqual(project['name'], 'mino-runner')
+        self.assertEqual(project['version'], mino_runner.__version__)
+        self.assertEqual(project['dependencies'], [])
+        self.assertEqual(project['scripts']['mino-runner'], 'mino_runner.cli:main')
+        installer = runner_dir / 'install.sh'
+        self.assertTrue(installer.is_file())
+        self.assertTrue(os.access(installer, os.X_OK))
+        subprocess.run(['bash', '-n', str(installer)], check=True)
+        workflow = repo_dir / '.github' / 'workflows' / 'release-runner.yml'
+        self.assertTrue(workflow.is_file())
+        workflow_text = workflow.read_text(encoding='utf-8')
+        self.assertIn('runner-v*', workflow_text)
+        self.assertIn('python -m build', workflow_text)
+        self.assertIn('pytest runner/tests', workflow_text)

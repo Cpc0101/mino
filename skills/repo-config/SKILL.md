@@ -1,22 +1,23 @@
 ---
 name: repo-config
-description: "Configure an already-bound Mino test-script repository: config.yaml, pages, app identities/environments, mino-scout checks, and MCP repo_apps_sync. Use for QA repository/app configuration, not product-code development; missing project/repository binding goes through onboarding, never an unrequested new remote repository."
+description: "Configure an already-bound Mino test-script repository: native Playwright/Appium layout (native/, package.json, package-lock.json), mino-runner check --json, config.yaml app identities/environments, and repo_apps_sync. Use for QA repository/app configuration, not product-code development; missing project/repository binding goes through onboarding, never an unrequested new remote repository."
 ---
 
 # Test-script repository configuration
 
 Follow [delivery/Git](../mino/references/delivery-and-git.md); check, selectively commit/push, verify remote SHA, and report real phase outcomes. For API/matrices/page assets/Allure/defects read [testing extensions](../mino/references/testing-extensions.md), using only deployed executor capabilities.
 
-project_list.repo_url identifies the script Git repository. Formal case_run has Scout check out a fixed revision into task/attempt execution workspace; Nexus stores URL/branch/SHA/app metadata, not files. Local debug_case binds authoring workspace without checkout/commit, reloads pages/flows, and retains state. Generated data stays in execution output. Identity/environment config changes require a new debug session.
+`project_list.repo_url` identifies the script Git repository. Under **CCG Fabric + `mino-runner`** (primary), formal `fabric_run` invokes `mino-runner` on the leased Fabric node, which checks out the exact 40-char Git SHA into a disposable detached worktree, caches `native/package-lock.json` dependencies via `npm ci --ignore-scripts`, runs selected Playwright/Appium specs, and uploads artifacts to centralized COS via Nexus. Nexus stores URL/branch/SHA/app metadata, not script files. Under legacy Scout (`case_run` / `debug_case`), Scout binds the local authoring workspace for debug or checks out a fixed revision for formal execution.
 
 | Work | Owner |
 |---|---|
-| Managed local script worktree (`authoring_workspace.py`), config/pages/tests edit, commit, push | Local Git authoring workspace |
-| `mino-scout check`, `mino-scout sync-repo-apps` (auto-invoked by `publish_repo.py` when `config.yaml` changes) | Local CLI |
-| `project_script_repo_set`, `repo_apps_get` (and `repo_apps_sync` manual fallback) | MCP |
+| Managed local script worktree (`authoring_workspace.py`), `native/` specs/lockfile, `config.yaml`, commit, push | Local Git authoring workspace |
+| `mino-runner check --json` (Node/npm/Playwright browsers/`appium`/`adb`/`xcrun`/`simulators` readiness) | Local CLI (primary) |
+| `mino-scout check`, `mino-scout sync-repo-apps` (legacy Python repos; auto-invoked by `publish_repo.py` when `config.yaml` changes) | Local CLI (legacy) |
+| `project_script_repo_set`, `repo_apps_get`, `repo_apps_sync` | MCP |
 | New remote repository | Only an explicit user creation request |
 
-Use app KEY in config; Nexus project_id/app_id do not belong there. Missing project/repo_url returns to onboarding gate 4 before configuration.
+Use app KEY in config; Nexus `project_id`/`app_id` do not belong there. Missing project/`repo_url` returns to `onboarding` before configuration.
 
 ## App additions/changes
 
@@ -30,19 +31,45 @@ Briefly explain identity collection → edit → check → push → sync. app_cr
 
 Once facts are established: edit apps with legal keys/no Nexus IDs; create/preserve pages/KEY; run checks and fix actionable findings (info is not a defect); push; sync changed identities only; read repo_apps_get and confirm SHA before declaring configured. Optional app_create never replaces this loop.
 
-## Layout
+## Native Playwright/Appium layout (`mino-runner`, Primary)
+
+`mino-runner` defaults to `--project-subdir native`. Commit both `package.json` and `package-lock.json` so `mino-runner` hashes `package-lock.json` into its content-addressed dependency cache and installs deterministically via `npm ci --ignore-scripts --no-audit --no-fund`.
 
 | Path | Contents |
 |---|---|
-| config.yaml | App key/platform/package/bundle_id/URL/envs only |
-| pages/APP_KEY/page_key.yaml | State anchors, controls, per-channel locators; no actions |
-| tests/requirement_id/case_id.py | One business case, run(case), top-level CASE_SOURCE; no platform suffix |
-| tests/requirement_id/case_id.yaml | Legacy source compatibility only; do not create for new conversions |
-| flows/name.py | Reusable device mechanisms accepting app; no case-ID dispatch or business verdicts |
-| scripts/name.py | Pure data/calculation helpers, no devices |
-| pretest.py/posttest.py | Optional project setup/cleanup |
+| `native/package.json` | Declares `@playwright/test` and any mobile/helper dependencies (no secrets, no postinstall hooks required) |
+| `native/package-lock.json` | Required lockfile hashed by `mino-runner` for isolated dependency caching |
+| `native/playwright.config.ts` | Shared Playwright project settings (timeouts, screenshot/trace options); honors `BASE_URL` |
+| `native/tests/<group>/<CASE_ID>.spec.ts` (or `native/<CASE_ID>.spec.ts`) | Exactly one unique `<CASE_ID>.spec.ts` per case ID; `mino-runner` resolves case IDs by filename and errors on missing or ambiguous matches |
+| `native/helpers/` | Shared Playwright page objects, Appium W3C client wrappers consuming `APPIUM_SESSION_URL`, and pure helpers |
+| `config.yaml` | Optional/shared app key, platform, package/`bundle_id`/URL per environment (no Nexus IDs or secrets) |
 
-Reuse Scout/Nexus capability → existing pages → flows → new flow → pure scripts. Login actions may be reusable flows; accounts still come from Nexus. New source snapshots use CASE_SOURCE/execution records per analyze-test-case, not duplicate YAML.
+Verify host readiness before pushing or running:
+
+```bash
+mino-runner check --json
+```
+
+Check that `ready` is `true`, the target `platforms.<web|ios|android>` entry is `true`, Playwright browsers are installed for Web, and `appium`/`adb`/`xcrun`/`simulators` are reported for mobile targets.
+
+Runtime environment variables injected by `mino-runner` (do not hardcode these in Git):
+
+- All platforms: `CI=1`, `MINO_RUN_ID`, `MINO_PLATFORM`, `BASE_URL`, `APP_BUNDLE_ID`, `DEVICE_SN`, `MINO_DEVICE_SN` (Fabric `<node_id>:` prefixes are stripped automatically while preserving `host:port` ADB TCP serials).
+- Mobile (`ios` / `android`): `APPIUM_SESSION_URL`, `APPIUM_UDID`, plus `IOS_UDID` & `SIMULATOR_UDID` (iOS) or `ANDROID_SERIAL` (Android).
+
+## Legacy Scout Python layout (Compatibility)
+
+| Path | Contents |
+|---|---|
+| `config.yaml` | App key/platform/package/bundle_id/URL/envs only |
+| `pages/APP_KEY/page_key.yaml` | State anchors, controls, per-channel locators; no actions |
+| `tests/requirement_id/case_id.py` | One business case, `run(case)`, top-level `CASE_SOURCE`; no platform suffix |
+| `tests/requirement_id/case_id.yaml` | Legacy source compatibility only; do not create for new conversions |
+| `flows/name.py` | Reusable device mechanisms accepting app; no case-ID dispatch or business verdicts |
+| `scripts/name.py` | Pure data/calculation helpers, no devices |
+| `pretest.py`/`posttest.py` | Optional project setup/cleanup |
+
+Reuse native Playwright/Appium helpers (or legacy Scout/Nexus capability → existing pages → flows → new flow → pure scripts). Login actions may be reusable helpers/flows; accounts still come from Nexus. New source snapshots use `CASE_SOURCE`/execution records per `analyze-test-case`, not duplicate YAML.
 
 ## config.yaml
 

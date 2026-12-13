@@ -12,8 +12,46 @@ import subprocess
 import sys
 
 from . import uploader
+from .appium_session import normalize_device_sn
 from .cache import Cancelled, DeadlineExceeded, RunControl
 from .executor import execute, new_case
+
+
+def _list_simulators(xcrun_path):
+    if not xcrun_path:
+        return []
+    try:
+        probe = subprocess.run(
+            [xcrun_path, "simctl", "list", "devices", "available", "-j"],
+            capture_output=True, text=True, errors="replace", timeout=5,
+        )
+        if probe.returncode != 0:
+            return []
+        payload = json.loads(probe.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError):
+        return []
+    devices = payload.get("devices")
+    if not isinstance(devices, dict):
+        return []
+    simulators = []
+    for runtime, items in devices.items():
+        if not isinstance(items, list):
+            continue
+        short_runtime = runtime.rsplit(".", 1)[-1] if isinstance(runtime, str) else ""
+        for item in items:
+            if not isinstance(item, dict) or not item.get("isAvailable", True):
+                continue
+            udid = item.get("udid")
+            if not isinstance(udid, str) or not udid:
+                continue
+            simulators.append({
+                "udid": udid,
+                "name": str(item.get("name") or ""),
+                "state": str(item.get("state") or ""),
+                "runtime": short_runtime,
+            })
+    simulators.sort(key=lambda s: (s["state"] != "Booted", s["runtime"], s["name"], s["udid"]))
+    return simulators
 
 
 def readiness():
@@ -44,7 +82,9 @@ def readiness():
         caches.append(dict(path=str(path), exists=path.is_dir(), browsers=browsers))
     available = any(c["browsers"] for c in caches)
     core = all(tools[n]["available"] for n in ("node", "git", "npm"))
+    simulators = _list_simulators(tools["xcrun"]["path"] if tools["xcrun"]["available"] else None)
     return dict(tools=tools, playwright=dict(caches=caches, available=available),
+                simulators=simulators,
                 ready=core, platforms=dict(web=core and available, **{
                     p: core and tools[n]["available"] and
                     (bool(os.getenv("APPIUM_URL")) or tools["appium"]["available"])
@@ -63,7 +103,9 @@ def parse_args(argv):
     run.add_argument("--base-url")
     run.add_argument("--bundle-id")
     run.add_argument("--device-sn", default=os.getenv("FABRIC_DEVICE_SN") or
-                     os.getenv("IOS_UDID") or os.getenv("ADB_SERIAL"))
+                     os.getenv("MINO_DEVICE_SN") or os.getenv("IOS_UDID") or
+                     os.getenv("SIMULATOR_UDID") or os.getenv("ANDROID_SERIAL") or
+                     os.getenv("ADB_SERIAL"))
     for key in ("url", "token"):
         run.add_argument("--upload-" + key, default=os.getenv("MINO_UPLOAD_" + key.upper()))
     run.add_argument("--cache-dir", type=Path, default=Path("~/.cache/mino-runner"))
@@ -79,6 +121,7 @@ def parse_args(argv):
             run.error("--cases requires at least one valid case ID without path separators")
         if not math.isfinite(args.timeout) or args.timeout <= 0:
             run.error("--timeout must be finite and positive")
+        args.device_sn = normalize_device_sn(args.device_sn)
     return args
 
 

@@ -1,11 +1,25 @@
 ---
 name: run-test-cases
-description: Formally run implemented Mino QA cases through Nexus, read original Scout assertions/evidence, and report or write back results. Use for explicit case execution, authorized run follow-up, or failure analysis; accepted tasks, gestures, and unavailable evidence are not PASS. Do not activate for product development.
+description: Formally run implemented Mino QA cases through CCG Fabric + mino-runner via Nexus MCP (or legacy Scout case_run), read original assertions/COS evidence, and report or write back results. Use for explicit case execution, authorized run follow-up, or failure analysis; accepted tasks, gestures, and unavailable evidence are not PASS. Do not activate for product development.
 ---
 
 # Execute existing cases with bounded context
 
 Reply in the user's language.
+
+## CCG Fabric + `mino-runner` formal execution (Primary)
+
+For native Playwright/Appium repositories running on **CCG Fabric + `mino-runner` + COS Server-Proxy**, use the Nexus Fabric MCP tools as the primary formal execution and evidence path:
+
+1. **Inspect online targets**: Call `fabric_devices` to verify the target node/device (`<node_id>:<udid>` or web worker) and lease availability before dispatching. Do not guess devices or bypass Fabric with ad-hoc local commands.
+2. **Recover before redispatch**: Call `fabric_runs_list` (read-only) when resuming or checking for an already-admitted run so you never blindly duplicate an in-flight execution or replay unknown writes.
+3. **Dispatch fixed revision**: Call `fabric_run` once with the frozen 40-char Git SHA, explicit case IDs, target platform (`web`/`ios`/`android`), environment, and device/node target. Acceptance/queuing is **never** PASS.
+4. **Poll status & read centralized evidence**: Call `fabric_run_status` to track progress and retrieve the final per-case statuses, real `expect(...)` assertion records, error details, centralized COS/Nexus artifact URLs (screenshots, Playwright traces, `_runner_result.json`), and the **MinoWorkbench report URL**.
+5. **Explicit cancellation**: Use `fabric_run_cancel` only when the user explicitly cancels an in-flight run. A cancellation ACK does not imply worker stop or clear unknown-write isolation.
+6. **Honest PASS/evidence rules (unchanged)**:
+   - Only a completed run (`framework_status == "completed"`) with verified per-case assertions and non-empty test execution proves PASS.
+   - Missing or malformed receipts, zero tests executed, skipped tests, upload/evidence gaps when visual proof is required, or accepted/queued status are **never** PASS.
+   - Include the Workbench report URL and concise per-case receipts (assertions/failures/artifact links) in the reply; keep bulky per-case artifacts in Workbench/COS.
 
 ## Execute-only path
 
@@ -23,7 +37,7 @@ The retained rerun query is recovery identity, not an endless polling instructio
 
 For multi-step QA, announce the real task board before business actions and pass original `agent_task_id`. Use `intent="execute_only"` and actual preparation/verification/report stages, not analysis. With a real session ID and already installed hooks, use the execute-only profile; installation itself still requires confirmation.
 
-## Dispatch → summary → changes → evidence
+## Dispatch → summary → changes → evidence (Legacy Scout `case_run` & shared workflow controls)
 
 Testing admission does not require an external destination or all-case data readiness. Before external writeback, verify the destination with the official skill and preserve original source constraints. Missing output identity is a delivery gap, not permission to rewrite the source or a reason to block otherwise independent testing. Existing equivalent-output metadata is retained as history; see [native output identity](references/guide-equivalent-sheet-output.md).
 

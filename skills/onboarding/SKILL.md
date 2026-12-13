@@ -1,11 +1,11 @@
 ---
 name: onboarding
-description: Set up Mino registration/OAuth, consented persistent routing and Scout installation, then project, script-repository binding, and app synchronization. Use for first connection, missing MCP/Scout, or requested new nodes/projects; setup alone does not activate business testing.
+description: Set up Mino registration/OAuth, consented persistent routing, CCG Fabric (ccg) + mino-runner (or legacy Scout), then project, script-repository binding, and app synchronization. Use for first connection, missing MCP/Fabric/runner, or requested new nodes/projects; setup alone does not activate business testing.
 ---
 
 # Onboarding gates
 
-Goal: local Scout online, MCP available, project bound to script Git, apps synchronized. Report each gate's factual outcome/next step briefly. Local Scout uses CLI, cloud control plane MCP, repositories Git.
+Goal: CCG Fabric (`ccg`) + `mino-runner` ready on device hosts (or legacy Scout online where still required), MCP available, project bound to script Git, environments/apps synchronized. Report each gate's factual outcome/next step briefly. Local host checks use `mino-runner check --json` / `ccg` (or `mino-scout`), cloud control plane uses MCP, repositories use Git.
 
 | Action | Actor |
 |---|---|
@@ -18,7 +18,7 @@ Ask about actual screen/OTP problems rather than guessing/retrying. Workbench: h
 
 ## Gate 0: explain the path
 
-Read-only preflight/consented persistent routing → registration/login → OAuth/MCP/agent_guide → consented Scout install/verification → project/repository/environment/apps/push/sync. Do not run installers before consent; no config.yaml/formal execution/new remote before prerequisites. Use mino preflight; unknown is not up-to-date. Skill/Scout updates require impact/approval and a new session where needed.
+Read-only preflight/consented persistent routing → registration/login → OAuth/MCP/`agent_guide` → consented CCG Fabric (`ccg`) + `mino-runner` setup & `mino-runner check --json` verification (or legacy Scout where required) → project/repository/environment/apps/push/sync. Do not run installers before consent; no config/formal execution/new remote before prerequisites. Use `mino` preflight; unknown is not up-to-date. Skill/runner/Scout updates require impact/approval and a new session where needed.
 
 ## Gate 1: persistent routing
 
@@ -48,9 +48,37 @@ User logs in/grants browser consent. Refresh MCP/new session: confirm actual Min
 
 Only the standard portless 443 endpoint is public. A configured :8443/development address is stale and can propagate wrong authorization resource URLs. Inspect only the current client's Mino URL (claude mcp list or config.toml mcp_servers.mino), change that entry to https://nexus.minocc.top/mcp preserving other fields, reload MCP, verify agent_guide, and reauthorize if needed. This narrowly scoped client-entry repair is the auth-state exception. Do not discover credentials/servers through ~/.mino databases, local Nexus processes, ps/lsof/ports, or manual /mcp/.well-known requests. Then install/verify Scout.
 
-## Gate 4: Scout on the device host
+## Gate 4: CCG Fabric (`ccg`) + `mino-runner` on the device host (Primary)
 
-### 4.1 Check existing installation
+New setups use **CCG Fabric (`ccg`)** for device hosting/leases/E2EE remote screen cast and **`mino-runner`** as the stateless Playwright/Appium executor.
+
+### 4.1 Check existing installation & readiness
+
+```bash
+command -v ccg
+command -v mino-runner
+mino-runner check --json
+```
+
+Confirm `ready: true` and the target platform flags (`platforms.web`, `platforms.ios`, `platforms.android`), Playwright browser caches, `appium`/`adb`/`xcrun`, and available `simulators` match the requested target.
+
+### 4.2 Consented installation & CCG Fabric E2EE / Nexus connection
+
+Ask for consent BEFORE running any installer. After approval:
+
+1. **Install `mino-runner`** (Python 3.11+, zero third-party Python dependencies):
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Cpc0101/mino/main/runner/install.sh | bash
+   ```
+   (Supports `pipx`, `uv tool`, or `python3 -m pip install --user`; pin a release via `MINO_RUNNER_VERSION` if needed.)
+2. **Install & pair `ccg` (CCG Fabric gateway)** on the device host, configure CCG Fabric E2EE peering with the Nexus Fabric endpoint, and confirm the gateway/agent is running. Never log or commit E2EE keys or Fabric tokens.
+3. **Verify local tooling and MCP inventory**:
+   - Run `mino-runner check --json` locally to verify `node`, `npm`, `git`, Playwright browsers, `appium`, `adb`, `xcrun`, and `simulators`.
+   - Call MCP `fabric_devices` to confirm the host's Web/iOS/Android targets appear online in Nexus (prefixed `<node_id>:<udid>` for multi-node routing; `mino-runner` strips the `<node_id>:` prefix automatically).
+
+### 4.3 Legacy Scout on the device host (Compatibility only)
+
+Use this subsection only when maintaining an existing legacy Python/Scout workflow that still relies on `mino-scout`:
 
 ```bash
 command -v mino-scout
@@ -58,25 +86,23 @@ mino-scout
 mino-scout probe
 ```
 
-Existing Scout with the target device visible completes this gate. Otherwise explain local installation/service registration/current-account connection and ask for consent BEFORE requesting an install token. Refusal stops installation; do not request credentials or ask for manually copied commands.
-
-### 4.2 Agent-executed installation
+Existing Scout with the target device visible completes legacy setup. Otherwise explain local installation/service registration/current-account connection and ask for consent BEFORE requesting an install token. Refusal stops installation; do not request credentials or ask for manually copied commands.
 
 1. Determine darwin/linux/win32.
-2. After approval, MCP scout_install_token returns install_id/expires_at/OS commands. Never expose token/full installer text in chat.
+2. After approval, MCP `scout_install_token` returns `install_id`/`expires_at`/OS commands. Never expose token/full installer text in chat.
 3. Execute the matching local command under client permissions; any permission refusal stops, not a manual-paste workaround.
-4. Query scout_install_status if available, otherwise scout_list/local CLI, until the node appears; use bounded status reads.
-5. Verify mino-scout/probe locally and online node/device inventory via MCP.
-6. Check plugin_status, then install only missing Scout channel programs through MCP:
+4. Query `scout_install_status` if available, otherwise `scout_list`/local CLI, until the node appears; use bounded status reads.
+5. Verify `mino-scout`/probe locally and online node/device inventory via MCP.
+6. Check `plugin_status`, then install only missing Scout channel programs through MCP:
 
 | Target | Program/plugin |
 |---|---|
-| Web | node_channel_program(node_id,tool_id=chromium,action=install) |
-| Android keyboard | tool_id=adb.keyboard |
-| iOS | tool_id=appium |
-| Lark/Meegle/Figma sources | Agent connects using the official native skill from integration_entries; no Scout plugin installation |
+| Web | `node_channel_program(node_id,tool_id=chromium,action=install)` |
+| Android keyboard | `tool_id=adb.keyboard` |
+| iOS | `tool_id=appium` |
+| Lark/Meegle/Figma sources | Agent connects using the official native skill from `integration_entries`; no Scout plugin installation |
 
-Reuse operation_id for retries. Missing OS permissions/dependencies (adb/WDA/screen recording/accessibility) need actual supported setup; do not edit Scout config. Device on another computer: that computer's agent follows the same installation flow; here query only authorized scout/device inventory. Never paste credentials for hand copying.
+Reuse `operation_id` for retries. Missing OS permissions/dependencies (`adb`/WDA/screen recording/accessibility) need actual supported setup; do not edit Scout config. Device on another computer: that computer's agent follows the same installation flow; here query only authorized Fabric/Scout/device inventory. Never paste credentials for hand copying.
 
 ## Gate 5: project → script repository → apps
 
@@ -109,10 +135,10 @@ Testing flow: brief-test → requirement_save → complete source reading/lockin
 ## Completed setup
 
 - routing policy current;
-- MCP agent_guide/project_list work;
-- local Scout/probe and requested devices visible;
-- project/repo_url/repo_branch configured;
-- repo_apps_get returns actual identities;
+- MCP `agent_guide` / `project_list` / `fabric_devices` work;
+- `mino-runner check --json` reports `ready: true` for target platform(s) and requested devices are visible via `fabric_devices` (or legacy Scout probe);
+- project/`repo_url`/`repo_branch` configured;
+- `repo_apps_get` returns actual identities (and `native/package-lock.json` is committed for native Playwright/Appium repos);
 - local git remote matches project binding.
 
 For requested testing continue brief-test → analyze-test-case → write-test-cases → check-test-cases → run-test-cases. Updates use update-skills.

@@ -1,1 +1,3 @@
-"""Stateless Playwright runner."""
+"""Stateless Playwright/Appium runner."""
+
+__version__ = "0.1.0"

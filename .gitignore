@@ -30,11 +30,15 @@ venv/
 # Python 缓存、日志与本地打包产物。
 __pycache__/
 *.py[cod]
+*.egg-info/
 .cache/
 .ruff_cache/
 *.log
 /build/
 /dist/
+runner/mino_runner.egg-info/
+runner/build/
+runner/dist/
 
 # 本地生成的宣传图与素材，不入库。
 /promo/

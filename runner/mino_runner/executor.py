@@ -8,7 +8,7 @@ from pathlib import Path
 import shlex
 import tempfile
 
-from .appium_session import appium_session
+from .appium_session import appium_session, mobile_device_env, normalize_device_sn
 from .cache import checkout, link_dependencies, lock_digest
 from .uploader import collect
 
@@ -17,6 +17,9 @@ SAFE_ENV = (
     "PATH", "HOME", "TMPDIR", "TEMP", "USERPROFILE", "SYSTEMROOT",
     "PLAYWRIGHT_BROWSERS_PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR",
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "CI",
+    "MINO_DEVICE_SN", "APPIUM_UDID", "IOS_UDID", "SIMULATOR_UDID", "ANDROID_SERIAL",
+    "MINO_ACCOUNT_ID", "MINO_ACCOUNT_USERNAME", "MINO_ACCOUNT_EMAIL",
+    "MINO_ACCOUNT_PHONE", "MINO_ACCOUNT_PASSWORD", "MINO_ACCOUNT_OTP",
 )
 
 REPORTER = r"""
@@ -170,18 +173,27 @@ def execute(args, result, control):
                    ["node", modules / "@playwright/test/cli.js"])
             cmd.extend(["test", *selected, "--workers=1", "--retries=0",
                         "--trace=retain-on-failure", "--forbid-only", f"--reporter={reporter}"])
+            device_sn = normalize_device_sn(args.device_sn)
             env = {key: os.environ[key] for key in SAFE_ENV if key in os.environ}
+            for dev_key in ("MINO_DEVICE_SN", "APPIUM_UDID", "IOS_UDID", "SIMULATOR_UDID", "ANDROID_SERIAL"):
+                if dev_key in env:
+                    normalized = normalize_device_sn(env[dev_key])
+                    if normalized:
+                        env[dev_key] = normalized
+                    else:
+                        env.pop(dev_key, None)
             env.update(MINO_RUN_ID=args.run_id, MINO_PLATFORM=args.platform,
                        MINO_RECEIPT_PATH=str(receipt), CI="1")
-            for key, value in {"BASE_URL": args.base_url, "APP_BUNDLE_ID": args.bundle_id,
-                               "DEVICE_SN": args.device_sn}.items():
+            for key, value in {"BASE_URL": args.base_url, "APP_BUNDLE_ID": args.bundle_id}.items():
                 if value:
                     env[key] = value
+            env.update(mobile_device_env(args.platform, device_sn))
             session = (nullcontext({}) if args.platform == "web" else
-                       appium_session(args.platform, args.device_sn, args.bundle_id, control))
+                       appium_session(args.platform, device_sn, args.bundle_id, control))
             with session as extra:
-                if "APPIUM_SESSION_URL" in extra:
-                    env["APPIUM_SESSION_URL"] = extra["APPIUM_SESSION_URL"]
+                for key, value in extra.items():
+                    if value:
+                        env[key] = value
                 code = control.run(cmd, cwd=project, env=env, check=False)
             grouped, errors, status = read_receipt(receipt, project, selected)
             for file, case in selected.items():

@@ -1,9 +1,9 @@
 ---
 name: write-test-cases
-description: Implement or repair existing manual QA cases as reusable MinoScout Python scripts with source mapping, verified locators, and effective assertions. Use for explicit business test-script authoring, not product code or ordinary unit tests; source analysis uses analyze-test-case.
+description: Implement or repair existing manual QA cases as native Playwright/Appium specs compatible with mino-runner (or legacy MinoScout Python scripts) with source mapping, verified locators, and effective assertions. Use for explicit business test-script authoring, not product code or ordinary unit tests; source analysis uses analyze-test-case.
 ---
 
-# Author Scout test scripts progressively
+# Author test scripts progressively (Native Playwright/Appium + `mino-runner` primary)
 
 Preserve original case text/IDs and answer in the user's language.
 
@@ -13,7 +13,27 @@ This skill is for implementing/repairing case scripts, not executing already imp
 
 Completed manual cases are authoring inputs, not implemented scripts. Completing requested testing from clearly supplied manual cases includes missing-script implementation as necessary preparation unless explicitly forbidden or restricted to a specified fixed script/revision; do not ask again for authoring authorization. Missing bindings first need bounded recovery of the original work package and authorized repository/published mappings, not an assumption of missing scripts. When authoring is already authorized, implement only proven missing units from coverage.next_units without rereading/reinitializing the locked source or adding requirement analysis. A human correction of a wrongly execute-only task uses [audited same-task agent_task_reconfigure](../mino/references/guide-reuse-the-correct-task-phases.md); only its successful same-task full + authoring response synchronizes an active task-bound local profile to testing. `agent_task_unlink` removes only proven wrong associations. Match the current source identity, not project/title or an old CSV; a new QA without a matching source lock reads and locks its own full source. Preserve the original task/board/workflow, source/scope/order/inputs, fixed in-flight revisions, receipts and all unknown-write recovery IDs. A local profile change or agent_task_event is not a control-plane mode correction.
 
-## Author one proven path, then the next batch
+## Native Playwright/Appium specs for `mino-runner` (Primary)
+
+For CCG Fabric + `mino-runner` repositories (`native/` subdir by default), write standard Playwright Test TypeScript specs compatible with `mino-runner run --cases <ID1,ID2> ...`:
+
+1. **Exact 1:1 filename & lockfile discipline**:
+   - Place each case in exactly one `<CASE_ID>.spec.ts` under `native/` or `native/tests/**` (duplicate or missing filenames cause `mino-runner` to fail the case cleanly).
+   - Keep `native/package.json` and `native/package-lock.json` committed so `mino-runner` hashes the lockfile and installs deterministically via `npm ci --ignore-scripts`.
+   - Never commit `test.only` (`mino-runner` runs with `--forbid-only --workers=1 --retries=0 --trace=retain-on-failure`).
+2. **Real `expect(...)` assertions & standard attachments**:
+   - Register deterministic Playwright `expect(...)` assertions for every required business expectation; `mino-runner`'s reporter captures every `expect` step (title, pass/fail, line, error) into `MINO_RUNNER_RESULT_JSON:`.
+   - Attach evidence with supported MIME types (`image/png`, `application/zip`, `application/json`, `text/html`) via `testInfo.attach(...)`; `mino-runner` hashes and uploads them to centralized COS via Nexus presign/proxy.
+3. **Consume normalized runtime env vars (never hardcode secrets or host paths)**:
+   - Web: read `process.env.BASE_URL`.
+   - Mobile (`ios` / `android`): connect via `process.env.APPIUM_SESSION_URL` (managed per run by `mino-runner`), read `process.env.APP_BUNDLE_ID`, and use normalized device IDs (`MINO_DEVICE_SN` / `DEVICE_SN` / `APPIUM_UDID`, plus `IOS_UDID` & `SIMULATOR_UDID` on iOS or `ANDROID_SERIAL` on Android — Fabric `<node_id>:` prefixes are already stripped).
+   - Keep accounts, tokens, and OTP policies in Nexus, never in Git.
+4. **Verify locally, then push a fixed 40-char Git SHA**:
+   - Run `mino-runner check --json` to confirm Node/npm/Playwright/mobile readiness.
+   - Run a local dry-run with `mino-runner run --run-id local-check --repo "$PWD" --sha "$(git rev-parse HEAD)" --platform <web|ios|android> --cases <CASE_ID>` to verify real assertions and artifacts (local dry-runs do not claim formal PASS).
+   - Selectively commit, push, verify remote 40-char SHA, and hand off to `run-test-cases` for formal `fabric_run`.
+
+## Author one proven path, then the next batch (Legacy Scout Python & shared rules)
 
 1. Read [objects/script structure](references/guide-objects-and-script-structure.md) and [steps/assertions](references/guide-steps-and-verdicts.md) for the script being written. One file owns one business case, uses original source refs, and registers actual assertions. Don't preload unrelated API/visual/network/long-flow references.
 2. Resolve only missing method signatures: when available in the deployed schema, progressive MCP `tool_search` index → exact name schema → `tool_invoke`; otherwise the current directly exposed tool or `case_api` category. Cache schemas; don't discover every tool/capability.

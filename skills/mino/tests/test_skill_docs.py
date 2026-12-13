@@ -90,6 +90,28 @@ class SkillDocsTests(unittest.TestCase):
                         continue
                     self.assertTrue((path.parent / unquote(url.path)).exists(), target)
 
+    def test_fabric_and_mino_runner_architecture_documented_across_core_skills(self):
+        fabric_tools = (
+            "fabric_devices",
+            "fabric_run",
+            "fabric_run_status",
+            "fabric_runs_list",
+            "fabric_run_cancel",
+        )
+        expectations = {
+            "overview": ("CCG Fabric", "mino-runner", "COS", "MinoNexus", "MinoWorkbench", *fabric_tools),
+            "onboarding": ("CCG Fabric", "ccg", "mino-runner", "mino-runner check --json", "fabric_devices", "E2EE"),
+            "repo-config": ("native/", "package.json", "package-lock.json", "mino-runner check --json"),
+            "write-test-cases": ("mino-runner run", "--cases", "Playwright", "Appium", "APPIUM_SESSION_URL"),
+            "run-test-cases": (*fabric_tools, "mino-runner", "COS", "Workbench"),
+            "mino": (*fabric_tools, "CCG Fabric", "mino-runner", "mino-runner check --json", "COS"),
+        }
+        for skill, required_literals in expectations.items():
+            text = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+            for literal in required_literals:
+                with self.subTest(skill=skill, literal=literal):
+                    self.assertIn(literal, text)
+
     def test_real_package_installs_english_only_without_duplicate_skills(self):
         expected = sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))
         self.assertEqual(install_skills._skill_names(REPO), expected)
