@@ -76,6 +76,40 @@ class CodexGuardTests(unittest.TestCase):
         path = Path(self.temp.name) / "codex" / "hooks" / "mino-test-runs" / f"{key}.json"
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def test_new_board_isolated_from_prior_workflow_and_late_callback(self):
+        guard._apply(self.hooks)
+        session = "fixture-qa"
+        self.run_hook("mino_user_prompt_submit.py", {"session_id": session, "turn_id": "first"})
+        guard.set_session(self.hooks, session, True, "testing", "wf-old", "old-board")
+        sent = self.run_hook("mino_pre_tool_use.py", {
+            "session_id": session, "tool_name": "mcp__mino__case_run",
+            "tool_input": {"client_request_id": "uncertain", "case_ids": ["c"]}})
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        original = self.ledger()["agent_dispatches"]
+        self.assertEqual(original[0]["state"], "unknown")
+        self.run_hook("mino_user_prompt_submit.py", {"session_id": session, "turn_id": "second"})
+
+        def start(turn, task):
+            result = self.run_hook("mino_post_tool_use.py", {
+                "session_id": session, "turn_id": turn, "tool_name": "mcp__mino__agent_task_start",
+                "tool_input": {"task_id": task}, "tool_response": {"ok": True, "data": {
+                    "task_id": task, "source": "external_agent", "revision": 1, "intent": "full",
+                    "activity_plan": ["verification"]}}})
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        start("first", "old-board")
+        self.assertTrue(self.ledger()["awaiting_classification"])
+        start("second", "new-board")
+        fresh = self.ledger()
+        self.assertEqual(fresh["agent_task_id"], "new-board")
+        self.assertEqual(fresh["workflow_id"], "")
+        self.assertEqual(fresh.get("agent_dispatches", []), [])
+        start("first", "old-board")
+        self.assertEqual(self.ledger(), fresh)
+        guard.set_session(self.hooks, session, True, "testing", "wf-old", "old-board")
+        self.assertEqual(self.ledger()["agent_dispatches"], original)
+        self.assertFalse(self.hook("mino-hook-errors.log").exists())
+
     def test_blocked_recovery_is_bound_and_does_not_open_business_dispatch(self) -> None:
         guard._apply(self.hooks)
         self.post(self.continuation(blocked=True))
@@ -401,7 +435,7 @@ class CodexGuardTests(unittest.TestCase):
     EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop",
               "PreCompact", "PostCompact", "SessionStart")
 
-    def test_apply_installs_seven_events_and_eight_scripts(self) -> None:
+    def test_apply_installs_seven_events_and_runtime_dependencies(self) -> None:
         guard._apply(self.hooks)
         payload = json.loads(self.hooks.read_text(encoding="utf-8"))
 
@@ -410,11 +444,28 @@ class CodexGuardTests(unittest.TestCase):
         self.assertEqual(names, {
             "mino_pre_tool_use.py", "mino_post_tool_use.py", "mino_user_prompt_submit.py",
             "mino_stop_continue.py", "mino_pre_compact.py", "mino_post_compact.py",
-            "mino_session_start.py", "mino_continuation.py",
+            "mino_session_start.py", "mino_continuation.py", "mino_receipts.py", "mino_dispatch.py",
+            "mino_storage.py", "mino_context.py", "mino_limits.py", "mino_stop.py",
+            "mino_binding.py", "mino_workflow.py",
+            "mino_turns.py", "mino_events.py",
         })
         self.assertEqual(payload["hooks"]["SessionStart"][0]["matcher"], "^compact$")
         for name in names:
             self.assertTrue(self.hook(name).exists(), name)
+
+    def test_partial_runtime_install_cannot_lose_an_active_dispatch(self):
+        guard._apply(self.hooks)
+        guard.set_session(self.hooks, "fixture", True, "testing", "workflow", "board")
+        for module in guard.RUNTIME_FILES:
+            self.hook(module).unlink()
+            self.assertEqual(guard.inspect_guard(self.hooks)["state"], "outdated")
+            for tool, args in (("case_run", {}), ("tool_invoke", {"name": "debug.case.execute"})):
+                result = self.run_hook("mino_pre_tool_use.py", {"session_id": "fixture",
+                    "tool_name": "mcp__mino__" + tool, "tool_input": args})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+            guard._apply(self.hooks)
+            self.assertEqual(guard.inspect_guard(self.hooks)["state"], "current")
 
     def test_remove_preserves_unrelated_hooks_for_every_event(self) -> None:
         self.hooks.parent.mkdir(parents=True)

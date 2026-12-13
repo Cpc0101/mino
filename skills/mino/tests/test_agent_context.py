@@ -379,6 +379,63 @@ class AgentContextTests(unittest.TestCase):
         self.assertEqual(state.dispatch_rejection({"reason_code": "mcp_overloaded"}), "mcp_overloaded")
         self.assertEqual(state.dispatch_rejection({"operation_started": True, "code": "mcp_overloaded"}), "")
 
+    def test_lost_create_response_recovers_only_from_matching_admission(self):
+        fixture = os.environ.get("MINO_RECOVERY_FIXTURE")
+        if fixture:
+            data = json.loads(Path(fixture).read_text())
+            args, response, receipt = data["payload"], data["mcp"], data["receipt"]
+        else:
+            args = {"agent_task_id": "owner", "client_request_id": "lost-request"}
+            receipt = {"request_id": "lost-request", "run_id": "run", "task_id": "run",
+                       "admission_state": "accepted"}
+            response = {"ok": True, "data": receipt}
+        request = args["client_request_id"]
+        guard.set_session(self.hooks, "fixture", False)
+        guard.set_session(self.hooks, "fixture", True, "testing", "recovery-workflow", args["agent_task_id"])
+        self.assertNotEqual(self.pre("mcp__mino__case_run", args).get("permissionDecision"), "deny")
+        # No PostToolUse for the original write. Only read-only lookups follow.
+        query = {"request_id": request}
+        def action():
+            view = guard._STATE.compact_agent_context("fixture", self.base)
+            self.assertEqual(view["business_verdict"], "not_evaluated")
+            self.assertEqual(len(view["recovery_actions"]), 1)
+            result = view["recovery_actions"][0]
+            self.assertTrue(result["read_only"])
+            self.assertFalse(result["replay_allowed"])
+            return result
+
+        for failure in ({"isError": True, "detail": "run_request_not_found"},
+                        {"ok": False, "data": receipt}, None,
+                        *({"ok": True, "data": {**receipt, **conflict}} for conflict in (
+                            {"task_id": "foreign"}, {"client_request_id": "foreign"},
+                            {"admission_state": "unknown"}, {"request_id": "foreign"},
+                            {"agent_task_id": "foreign"}))):
+            self.hook("mcp__mino__task_admission", query, failure)
+            self.assertEqual(action()["tool"], "task_admission")
+            self.assertEqual(self.pre("mcp__mino__case_run", args).get("permissionDecision"), "deny")
+
+        self.hook("mcp__mino__task_admission", query, response)
+        task = receipt["run_id"]
+        self.assertEqual(action()["arguments"], {"task_id": task, "view": "summary"})
+        self.hook("mcp__mino__task_get", {"task_id": task}, {"isError": True, "status": 404})
+        self.hook("mcp__mino__task_admission", query, {"ok": True, "data": {
+            "request_id": request, "run_id": "other"}})
+        self.assertEqual(action()["arguments"], {"task_id": task, "view": "summary"})
+        self.assertEqual(action()["state"], "accepted")
+
+    def test_mismatched_task_aliases_never_change_wait_or_terminal_version(self):
+        args = {"agent_task_id": "owner", "client_request_id": "request"}
+        task = {"task_id": "A", "execution_pending": True, "version": "v1"}
+        self.hook("mcp__mino__case_run", args, {"ok": True, "data": task})
+        final = {**task, "execution_pending": False, "version": "final"}
+        self.hook("mcp__mino__task_snapshot", {"task_id": "A"}, {**final, "run_id": "B"})
+        self.assertTrue(json.loads(self.path.read_text())["waiting_for_task"])
+        self.hook("mcp__mino__task_snapshot", {"task_id": "A"}, final)
+        self.hook("mcp__mino__case_run", args, {"ok": True, "data": {**final, "version": "late"}})
+        ledger = json.loads(self.path.read_text())
+        self.assertEqual(ledger["waiting_version"], "final")
+        self.assertEqual(ledger["agent_dispatches"][0]["receipt"]["version"], "final")
+
     def test_direct_case_run_contract_allows_recovery_and_followup_task_views(self):
         fixture = Path(os.environ.get("MINO_CASE_RUN_CONTRACT_FIXTURE")
                        or Path(__file__).with_name("fixtures") / "nexus_case_run.json")

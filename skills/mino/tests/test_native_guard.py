@@ -128,6 +128,33 @@ class NativeGuardTests(unittest.TestCase):
                 ledger = self.paths['adapter'].parent / 'mino-test-runs' / key
                 self.assertEqual(json.loads(ledger.read_text())['state_token'], 'original')
 
+    def test_native_prompt_routes_detachment_context_and_prunes(self):
+        self.install('claude')
+        self.activate()
+        result = self.hook('UserPromptSubmit', prompt='switch to development')
+        self.assertIn('wf-1', result['hookSpecificOutput']['additionalContext'])
+        self.assertFalse(self.marker().exists())
+        self.assertTrue((self.paths['adapter'].parent / '.mino-state-prune.json').exists())
+
+    def test_cursor_late_completions_do_not_replace_the_new_generation(self):
+        self.install('cursor')
+        self.hook('beforeSubmitPrompt', prompt='development')
+        self.hook('afterAgentResponse', text='not testing')
+        record = self.paths['adapter'].parent / 'mino-native-turns' / self.marker().name
+        self.assertEqual(json.loads(record.read_text())['last_response'], '')
+        self.hook('beforeSubmitPrompt', generation_id='turn-2', prompt='QA')
+        self.activate()
+        self.hook('afterAgentResponse', generation_id='turn-2', text='current observation')
+        self.hook('afterAgentResponse', text='old observation')
+        self.assertEqual(self.hook('stop', status='completed'), {})
+        self.post()
+        self.assertTrue(self.marker().exists())
+        saved = json.loads(record.read_text())
+        self.assertEqual(saved['last_response'], 'current observation')
+        self.assertEqual(saved['generation'], 'turn-2')
+        self.hook('beforeSubmitPrompt', generation_id='turn-3', prompt='switch')
+        self.assertEqual(json.loads(record.read_text())['last_response'], '')
+
     def test_cursor_stop_followup_preserves_only_own_continuation(self):
         self.install('cursor')
         self.hook('beforeSubmitPrompt', prompt='明确业务 QA')

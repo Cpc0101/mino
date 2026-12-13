@@ -80,11 +80,18 @@ HOOK_SPECS: dict[str, dict[str, Any]] = {
         "timeout": 3,
     },
 }
-MANAGED_FILENAMES = {spec["script"] for spec in HOOK_SPECS.values()} | {SHARED_FILENAME}
+EVENT_FILES = {spec["script"] for spec in HOOK_SPECS.values()}
 SOURCE_DIR = Path(__file__).resolve().parents[1] / "hooks"
 _STATE_SPEC = importlib.util.spec_from_file_location("_mino_guard_continuation", SOURCE_DIR / SHARED_FILENAME)
 _STATE = importlib.util.module_from_spec(_STATE_SPEC)
-_STATE_SPEC.loader.exec_module(_STATE)
+sys.path.insert(0, str(SOURCE_DIR))
+try:
+    _STATE_SPEC.loader.exec_module(_STATE)
+finally:
+    sys.path.pop(0)
+
+RUNTIME_FILES = _STATE.RUNTIME_FILES
+MANAGED_FILENAMES = (*RUNTIME_FILES, *sorted(EVENT_FILES))
 
 
 def source_text(name: str) -> str:
@@ -107,7 +114,7 @@ def default_script_path(hooks_path: str | Path | None = None) -> Path:
 def default_script_paths(hooks_path: str | Path | None = None) -> dict[str, Path]:
     target = default_hooks_path() if hooks_path is None else Path(hooks_path).expanduser()
     base = target.parent / "hooks"
-    return {name: base / name for name in sorted(MANAGED_FILENAMES)}
+    return {name: base / name for name in MANAGED_FILENAMES}
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -148,7 +155,7 @@ def _command(script: Path) -> str:
 
 def _managed_hook(hook: Any) -> bool:
     command = str(hook.get("command") or "") if isinstance(hook, dict) else ""
-    return any(name in command for name in MANAGED_FILENAMES)
+    return any(name in command for name in EVENT_FILES)
 
 
 def _managed_group(group: Any) -> bool:
@@ -359,8 +366,7 @@ def set_startup_session(hooks_path: Path, session_id: str, profile: str, task_id
         if active and previous.get('workflow_id'):
             raise ValueError('An active verified workflow must not be replaced by startup activation')
         if ledger.get('workflow_id'):
-            archive = ledger_path.parent / (ledger_path.stem + '.workflows') / (
-                hashlib.sha256(ledger['workflow_id'].encode()).hexdigest() + '.json')
+            archive = _STATE.storage.archive_path(ledger_path, ledger['workflow_id'])
             _atomic_write(archive, json.dumps(ledger) + '\n', 0o600)
             ledger = {'session_id': session_id, 'startup_previous_recovery': str(archive)}
         ledger.pop('startup_blocker', None)
@@ -460,15 +466,10 @@ def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, 
         binding = workflow_id or ledger.get("workflow_id") or previous.get("workflow_id") or ""
         if new_binding:
             if saved_binding:
-                archive = ledger_path.parent / f"{ledger_path.stem}.workflows" / (hashlib.sha256(saved_binding.encode()).hexdigest() + ".json")
+                archive = _STATE.storage.archive_path(ledger_path, saved_binding)
                 _atomic_write(archive, json.dumps(ledger) + "\n", 0o600)
-            target_archive = ledger_path.parent / f"{ledger_path.stem}.workflows" / (hashlib.sha256(workflow_id.encode()).hexdigest() + ".json")
-            archived = session_state(target_archive)
-            if (archived.get("session_id") == session_id and archived.get("workflow_id") == workflow_id
-                    and (not task_id or archived.get("agent_task_id") == task_id)):
-                ledger = archived
-            else:
-                ledger = {"session_id": session_id, "workflow_id": workflow_id, "required": False}
+            ledger = _STATE.storage.archived_ledger(ledger_path, session_id, workflow_id, task_id) or {
+                "session_id": session_id, "workflow_id": workflow_id, "required": False}
         if startup and (not task_id or not startup.get("startup_task_id") or task_id == startup["startup_task_id"]):
             ledger.update(startup)
         needs_fresh_checkpoint = ledger.get("session_id") != session_id or ledger.get("workflow_id") != binding

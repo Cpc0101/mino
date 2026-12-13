@@ -185,14 +185,26 @@ def main() -> int:
     if not _marker_exists(session_id):
         # Fast-path exit: non-QA or inactive sessions pay zero import/lock overhead.
         return 0
-    cont = _load_continuation()
+    try:
+        import mino_events as events
+        cont = _load_continuation()
+    except (ImportError, OSError, SyntaxError):
+        # An interrupted runtime upgrade must not let an unrecorded dispatch through.
+        tool = payload.get("tool_name")
+        if tool == "mcp__mino__tool_invoke" and isinstance(payload.get("tool_input"), dict):
+            tool = "mcp__mino__" + str(payload["tool_input"].get("name", "")).replace(".", "_")
+        if tool in ("mcp__mino__case_run", "mcp__mino__debug_case_execute"):
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                "permissionDecision": "deny", "permissionDecisionReason":
+                "Mino runtime is incomplete. Restore the managed hooks before dispatching."}}))
+        return 0
     try:
         with cont.session_transaction(session_id):
             try:
                 cont.record_turn_tool(session_id, payload)
             except (OSError, ValueError) as exc:
                 cont.log_hook_error("PreToolUse", exc, stage="record_turn_tool")
-            return handle(payload)
+            return events.emit(evaluate(payload))
     except Exception as exc:
         stage = "lock_timeout" if isinstance(exc, cont.StateLockTimeout) else "handle"
         cont.log_hook_error("PreToolUse", exc, stage=stage)
@@ -205,12 +217,12 @@ def main() -> int:
         return 0
 
 
-def handle(payload: dict) -> int:
+def evaluate(payload: dict) -> dict:
     cont = _load_continuation()
     payload = cont.effective_tool(payload)
     state = session_state(payload)
     if state is None:
-        return 0
+        return {}
     tool_name = str(payload.get("tool_name") or "")
     reporting = tool_name in {"mcp__mino__agent_task_event", "mcp__mino__agent_task_get", "mcp__mino__agent_task_question",
                               "mcp__mino__agent_task_reconfigure", "mcp__mino__agent_task_unlink"}
@@ -229,14 +241,13 @@ def handle(payload: dict) -> int:
     recovery_control = tool_name in {"mcp__mino__task_cancel", "mcp__mino__debug_case_cancel",
                                      "mcp__mino__task_snapshot", "mcp__mino__agent_task_inbox"}
     if tool_name.startswith("mcp__mino__") and not recovery_control and time.time() < rate.get("retry_at", 0):
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
             "permissionDecision": "deny", "permissionDecisionReason":
             "Mino MCP cooldown (" + str(rate.get("reason_code", "rate_limited")) + "): wait "
             + str(round(rate["retry_at"] - time.time(), 3))
             + " seconds (retry_after=" + str(rate.get("retry_after"))
             + "). Use a local wait; do not blindly retry or replay writes. "
-            + ("Sustained rejection: deliver a non-final blocked receipt with original IDs." if rate.get("blocked") else "")}}, ensure_ascii=False))
-        return 0
+            + ("Sustained rejection: deliver a non-final blocked receipt with original IDs." if rate.get("blocked") else "")}}
     checkpoint_open = ledger.get("stop_checkpoint", {}).get("status") in {"requested", "unconfirmed", "confirmed"}
     hard_blocked = bool(ledger.get("blocked") or ledger.get("paused") or ledger.get("external_blocked")
                         or ledger.get("unresolved_writes") or ledger.get("unknown_writes") or rate.get("blocked"))
@@ -259,8 +270,7 @@ def handle(payload: dict) -> int:
             unknown_note = ("Mino execution dispatch requires a stable client_request_id before sending. "
                             "Retain it for read-only admission recovery; do not replay an unknown write.")
         dispatches = ledger.get("agent_dispatches", [])
-        if len(dispatches) >= 32 and not any(
-                row.get("state") in {"terminal", "rejected"} for row in dispatches):
+        if continuation.capacity_exhausted(dispatches):
             unknown_note = ("Mino original dispatch ledger is full. Read original admissions and task receipts "
                             "before dispatching; unresolved requests must not be evicted.")
     blocked_checkpoint = (tool_name.startswith("mcp__mino__") and (checkpoint_open or hard_blocked)
@@ -302,13 +312,13 @@ def handle(payload: dict) -> int:
                 "On MCP authentication errors use onboarding OAuth repair, not local discovery or hand-made MCP requests. "
                 "Use the portless configured MCP endpoint and retain the original task/workflow references."
             )
-        print(json.dumps({
+        return {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason": reason,
             }
-        }, ensure_ascii=False))
+        }
     else:
         continuation.record_dispatch_intent(payload["session_id"], payload)
         note = ""
@@ -324,10 +334,10 @@ def handle(payload: dict) -> int:
                 continuation.write_ledger(payload["session_id"], ledger)
                 note = watchdog
         if note:
-            print(json.dumps({"hookSpecificOutput": {
+            return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "additionalContext": note,
-            }}, ensure_ascii=False))
-    return 0
+            }}
+    return {}
 
 
 if __name__ == "__main__":

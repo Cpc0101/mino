@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stdout
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
@@ -16,8 +14,8 @@ import time
 import mino_continuation as state
 import mino_post_tool_use as post
 import mino_pre_tool_use as pre
-import mino_stop_continue as stop
-import mino_user_prompt_submit as prompt
+import mino_events as events
+from mino_stop import MAX_CHECKPOINT_MESSAGE_CHARS
 
 EVENTS = {
     'beforeSubmitPrompt': 'UserPromptSubmit', 'sessionStart': 'SessionStart',
@@ -82,18 +80,6 @@ def native_context(client: str, text: str) -> str:
     return text
 
 
-def capture(function, *args) -> dict:
-    output = io.StringIO()
-    with redirect_stdout(output):
-        function(*args)
-    rendered = output.getvalue().strip()
-    return json.loads(rendered) if rendered else {}
-
-
-def detach(client: str, value: dict) -> dict:
-    return capture(prompt.handle, value, value['session_id'])
-
-
 def response(client: str, event: str, engine: dict) -> dict:
     specific = engine.get('hookSpecificOutput', {})
     context = specific.get('additionalContext', '')
@@ -128,10 +114,13 @@ def handle(client: str, raw: dict) -> dict:
             meta = state.read_json(state.hooks_dir().parent / 'native.json')
             routing = Path(meta['routing_path']).read_text(encoding='utf-8')
             if raw.get('source') == 'compact':
-                recovery = state.compaction_recovery_context(session)
+                recovered = events.session_start(value, session, state)
+                recovery = recovered.get('hookSpecificOutput', {}).get('additionalContext', '')
             else:
                 recovery = ''
-                detach(client, value)
+                events.prompt(value, session, state)
+                if record:
+                    state.atomic_write(record_path, {'generation': value.get('turn_id', '')})
             identity = '[Mino native identity] Real session_id=' + json.dumps(session) + '. '
             return response(client, event, {'hookSpecificOutput': {
                 'hookEventName': 'SessionStart', 'additionalContext': routing + '\n' + identity + recovery}})
@@ -144,18 +133,23 @@ def handle(client: str, raw: dict) -> dict:
             state.atomic_write(record_path, record)
             if continuation:
                 return {'continue': True}
-            detached = response(client, event, detach(client, value))
-            prompt.prune()
+            detached = response(client, event, events.prompt(value, session, state))
+            events.prune(state)
             return detached
-        if client == 'cursor' and event in {'PreToolUse', 'PostToolUse', 'Stop'}:
+        if events.stale_callback(event, value, record.get('generation', '')):
+            return {}
+        if client == 'cursor' and event == 'PreToolUse':
             generation = value.get('turn_id')
             if generation and record.get('generation') != generation:
-                detach(client, value)
+                events.prompt(value, session, state)
                 record.update(generation=generation, last_response='', context_pending=True)
                 record.pop('followup', None)
                 state.atomic_write(record_path, record)
         if event == 'Response':
-            record['last_response'] = str(raw.get('text', ''))[:state.MAX_CHECKPOINT_MESSAGE_CHARS]
+            if not state.marker_active(session):
+                return {}
+            message = str(raw.get('text', ''))
+            record['last_response'] = message if len(message) <= MAX_CHECKPOINT_MESSAGE_CHARS else ''
             state.atomic_write(record_path, record)
             return {}
         if event == 'PreToolUse':
@@ -180,14 +174,14 @@ def handle(client: str, raw: dict) -> dict:
                           'permissionDecisionReason': 'Explicit Mino QA target UI actions must use Scout. '
                           'Deactivate this client guard before non-testing development.'}}
             else:
-                result = capture(pre.handle, value)
+                result = pre.evaluate(value)
             return response(client, event, result)
         if event == 'PostToolUse':
             # Cursor's MCP-specific callback carries the authoritative server identity and result.
             generic_mcp = client == 'cursor' and raw.get('hook_event_name') == 'postToolUse' and (
                 str(raw.get('tool_name', '')).startswith('MCP:')
                 or str(value.get('tool_name', '')).startswith('mcp__'))
-            result = {} if generic_mcp else capture(post.handle, value, session)
+            result = {} if generic_mcp else post.process(value, session, state)
             if client == 'cursor' and record.get('context_pending'):
                 record['context_pending'] = False
                 state.atomic_write(record_path, record)
@@ -203,7 +197,7 @@ def handle(client: str, raw: dict) -> dict:
                 return {}
             if client == 'cursor':
                 value['last_assistant_message'] = record.get('last_response', '')
-            result = capture(stop.handle, value, session)
+            result = events.stop(value, session, state)
             if client == 'cursor' and result.get('decision') == 'block':
                 message = native_context(client, result['reason'])
                 record['followup'] = {'sha256': hashlib.sha256(message.encode()).hexdigest(),
@@ -212,7 +206,8 @@ def handle(client: str, raw: dict) -> dict:
                 return {'followup_message': message}
             return response(client, event, result)
         if event in {'PreCompact', 'PostCompact'}:
-            state.capture_compact_capsule(session, value, completed=event == 'PostCompact')
+            handler = events.post_compact if event == 'PostCompact' else events.pre_compact
+            return handler(value, session, state)
         return {}
 
 

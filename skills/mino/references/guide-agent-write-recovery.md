@@ -22,7 +22,7 @@ States describe execution, not business verdicts:
 2. Use recovery_actions, checking the current tool schema. For debug writes, debug_case_status receives the original session_id and client_request_id. Wait on that same command using debug_case_wait and its returned version when appropriate. Do not infer command completion from an idle/closed session or a missing command.
 3. Only a matching session and command.request_id with queued/running/completed resolves a debug unknown. A timeout, offline record, foreign command or command=null leaves it unresolved. Terminal reads do not regress on stale queued results.
 4. Read original session_events/assertions/artifacts before a business verdict. Receipt recovery is not a test pass.
-5. Without a formal task_id, discover `task_admission` and read the original `client_request_id`. On a matching admitted receipt, read the original task with `task_snapshot`. A missing receipt or an older server without the tool does not prove the write did not happen; report this gap without replay.
+5. Without a formal task_id, discover `task_admission` and read the original `client_request_id`. Match `request_id` to that original ID and require a valid `run_id`. If present, `task_id` must equal `run_id` and `admission_state` must be `accepted`. Older responses with only the two original IDs are supported. On a match, use `task_snapshot` for that task; an unavailable detail view never invalidates its admission. A missing receipt or an older server without the tool does not prove the write did not happen; report this gap without replay.
 
 ## Scoped fence
 

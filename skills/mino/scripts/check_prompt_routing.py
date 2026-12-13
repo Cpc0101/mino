@@ -8,12 +8,14 @@ import sys
 import tempfile
 import time
 
+from install_codex_guard import RUNTIME_FILES
+
 
 def main():
     source = Path(__file__).resolve().parents[1] / 'hooks'
     with tempfile.TemporaryDirectory(prefix='mino-prompt-routing-') as folder:
         root = Path(folder)
-        for name in ('mino_continuation.py', 'mino_user_prompt_submit.py', 'mino_post_tool_use.py', 'mino_stop_continue.py'):
+        for name in (*RUNTIME_FILES, 'mino_user_prompt_submit.py', 'mino_post_tool_use.py', 'mino_stop_continue.py'):
             shutil.copy2(source / name, root / name)
         marker_root = root / 'mino-test-sessions'
         ledger_root = root / 'mino-test-runs'
