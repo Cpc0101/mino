@@ -22,6 +22,7 @@ class DeadlineExceeded(Exception):
 
 def stop_group(proc):
     # The leader may exit before a worker that ignores TERM.
+    # On macOS, killpg on a zombie/exited group can raise PermissionError (EPERM).
     try:
         os.killpg(proc.pid, signal.SIGTERM)
         end = time.monotonic() + 0.5
@@ -32,6 +33,9 @@ def stop_group(proc):
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        if proc.poll() is None:
+            raise
     finally:
         proc.wait()
 
