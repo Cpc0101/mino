@@ -3,11 +3,13 @@
 import hashlib
 from http.client import HTTPException
 import json
+import os
 import shutil
+import ssl
 import tempfile
 from urllib.error import HTTPError
 from urllib.parse import urljoin
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 from uuid import uuid4
 
 
@@ -17,7 +19,23 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-_http = build_opener(_NoRedirect)
+def _ssl_context():
+    ctx = ssl.create_default_context()
+    if not os.environ.get("SSL_CERT_FILE") and not ctx.cert_store_stats().get("x509_ca"):
+        for candidate in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"):
+            if os.path.isfile(candidate):
+                ctx.load_verify_locations(cafile=candidate)
+                break
+        else:
+            try:
+                import certifi  # type: ignore
+                ctx.load_verify_locations(cafile=certifi.where())
+            except ImportError:
+                pass
+    return ctx
+
+
+_http = build_opener(_NoRedirect, HTTPSHandler(context=_ssl_context()))
 
 
 def _post(url, token, body, headers, control, *, require_200=False):
