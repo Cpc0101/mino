@@ -149,6 +149,7 @@ def serve(folder):
         return_value=NS(resolve=lambda _: (node, ""), get_node=lambda _: node),
     )
     mock("resources.access_scope.require_owned_device")
+    mock("api.native_web.require_owned_device")
     mock("resources.app_automation.get_automation_config", return_value={"env_profile": "test"})
     mock("resources.repo_apps.has_app", return_value=True)
     mock("resources.project_store.project_env", return_value={"environments": [{"key": "test"}]})
