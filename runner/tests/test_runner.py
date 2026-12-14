@@ -33,7 +33,7 @@ from mino_runner.desktop_session import (
     probe_desktop,
     resolve_desktop_driver,
 )
-from mino_runner.executor import REPORTER
+from mino_runner.executor import REPORTER, resolve_runtime_url, stage_runtime
 from mino_runner.uploader import collect
 
 CLI = [sys.executable, "-m", "mino_runner"]
@@ -265,6 +265,59 @@ fs.writeFileSync(process.env.MINO_RECEIPT_PATH, JSON.stringify({tests: [{
         result = self.invoke('--cases', 'A', '--playwright-cmd', command)
         self.assertEqual(result['summary']['passed'], 1, result)
         self.assertEqual(json.loads((self.root/'observed').read_text()), [])
+
+    @unittest.skipUnless(shutil.which('node'), 'Node unavailable')
+    def test_account_secrets_staged_outside_environment(self):
+        calls = []
+
+        class Secrets(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                calls.append((self.path, self.headers.get('Authorization')))
+                body = json.dumps({'ok': True, 'data': {'account': {
+                    'id': 'acc1', 'username': 'qa', 'password': 'pw!', 'otp': '123456', 'email': ''}}}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Secrets)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        script = self.root/'secrets.cjs'
+        script.write_text("""
+const fs = require('node:fs');
+const {execFileSync} = require('node:child_process');
+const keys = Object.keys(process.env).filter(k => k.startsWith('MINO_ACCOUNT_') && k !== 'MINO_ACCOUNT_FILE');
+const mainVals = [process.env.MINO_ACCOUNT_ID, process.env.MINO_ACCOUNT_USERNAME,
+                  process.env.MINO_ACCOUNT_PASSWORD, process.env.MINO_ACCOUNT_OTP,
+                  process.env.MINO_ACCOUNT_EMAIL ?? null, 'MINO_ACCOUNT_PASSWORD' in process.env];
+const probe = 'process.stdout.write(JSON.stringify([process.env.MINO_ACCOUNT_ID, process.env.MINO_ACCOUNT_USERNAME, process.env.MINO_ACCOUNT_PASSWORD, process.env.MINO_ACCOUNT_OTP, process.env.MINO_ACCOUNT_EMAIL ?? null]))';
+const worker = JSON.parse(execFileSync(process.execPath, ['-e', probe]).toString());
+const rawEnv = execFileSync(process.argv[2], ['-c', 'import json, os; print(json.dumps([k for k in os.environ if k.startswith("MINO_ACCOUNT_") and k != "MINO_ACCOUNT_FILE"]))']).toString();
+const mode = fs.statSync(process.env.MINO_ACCOUNT_FILE).mode & 0o777;
+fs.writeFileSync(__dirname + '/observed', JSON.stringify({keys, mainVals, worker, childEnvKeys: JSON.parse(rawEnv), mode}));
+fs.writeFileSync(process.env.MINO_RECEIPT_PATH, JSON.stringify({tests: [{
+    file: process.argv[4], status: 'passed', duration_ms: 1, assertions: [], errors: [], attachments: []
+}]}));
+""")
+        command = shlex.join(['node', str(script), sys.executable])
+        url = f'http://127.0.0.1:{server.server_port}/fabric/runs/run7/secrets'
+        self.env.update(MINO_ACCOUNT_PASSWORD='legacy-env-value', MINO_ACCOUNT_EMAIL='stale@example.invalid')
+        result = self.invoke('--cases', 'A', '--playwright-cmd', command,
+                             '--secrets-url', url, '--upload-token', 'tok')
+        self.assertEqual(result['summary']['passed'], 1, result)
+        observed = json.loads((self.root/'observed').read_text())
+        self.assertEqual(observed['keys'], [])
+        self.assertEqual(observed['mainVals'], ['acc1', 'qa', 'pw!', '123456', None, True])
+        self.assertEqual(observed['worker'], ['acc1', 'qa', 'pw!', '123456', None])
+        self.assertEqual(observed['childEnvKeys'], [])
+        self.assertEqual(observed['mode'], 0o600)
+        self.assertEqual(calls, [('/fabric/runs/run7/secrets', 'Bearer tok')])
+        self.assertFalse(list(self.root.glob('mino-report-*')))
 
     def test_existing_modules(self):
         (self.project/'A.spec.ts').write_text('old')
@@ -1263,3 +1316,162 @@ Path(sys.argv[2]).write_bytes(b'\\x89PNG\\r\\n\\x1a\\nREAL_HELPER')
             server.shutdown()
             server.server_close()
             worker.join(timeout=2)
+
+    def test_runtime_config_staging(self):
+        with patch.dict(os.environ, {'MINO_RUNTIME_URL': 'https://nexus.invalid/fabric/runs/r1/runtime'}, clear=False):
+            parsed_env = parse_args([
+                'run', '--run-id', 'r1', '--repo', str(self.repo), '--sha', self.sha,
+                '--platform', 'web', '--cases', 'A',
+            ])
+            self.assertEqual(parsed_env.runtime_url, 'https://nexus.invalid/fabric/runs/r1/runtime')
+
+        parsed_explicit = parse_args([
+            'run', '--run-id', 'r1', '--repo', str(self.repo), '--sha', self.sha,
+            '--platform', 'web', '--cases', 'A',
+            '--runtime-url', 'https://nexus.invalid/custom/runtime',
+            '--upload-url', 'https://nexus.invalid/fabric/runs/r1/artifacts',
+        ])
+        self.assertEqual(resolve_runtime_url(parsed_explicit), 'https://nexus.invalid/custom/runtime')
+
+        parsed_derived = parse_args([
+            'run', '--run-id', 'r1', '--repo', str(self.repo), '--sha', self.sha,
+            '--platform', 'web', '--cases', 'A',
+            '--runtime-url', '',
+            '--upload-url', 'https://nexus.invalid/fabric/runs/r1/artifacts/',
+        ])
+        self.assertEqual(resolve_runtime_url(parsed_derived), 'https://nexus.invalid/fabric/runs/r1/runtime')
+
+        parsed_non_matching = parse_args([
+            'run', '--run-id', 'r1', '--repo', str(self.repo), '--sha', self.sha,
+            '--platform', 'web', '--cases', 'A',
+            '--runtime-url', '',
+            '--upload-url', 'https://nexus.invalid/fabric/runs/r1/upload',
+        ])
+        self.assertIsNone(resolve_runtime_url(parsed_non_matching))
+
+        inspector = self.root / 'inspect_runtime'
+        executable(inspector, """
+import json, os, sys
+from pathlib import Path
+root = Path(__file__).parent
+runtime_file = os.environ.get('MINO_RUNTIME_FILE')
+data = None
+mode = None
+if runtime_file:
+    p = Path(runtime_file)
+    mode = p.stat().st_mode & 0o777
+    data = json.loads(p.read_text(encoding='utf-8'))
+observed = {
+    'runtime_file': runtime_file,
+    'runtime_url': os.environ.get('MINO_RUNTIME_URL'),
+    'has_runtime_token': 'MINO_RUNTIME_TOKEN' in os.environ,
+    'has_upload_token': 'MINO_UPLOAD_TOKEN' in os.environ,
+    'mode': mode,
+    'data': data,
+}
+(root / 'runtime_observed.json').write_text(json.dumps(observed), encoding='utf-8')
+Path(os.environ['MINO_RECEIPT_PATH']).write_text(json.dumps({'tests': [{
+    'file': sys.argv[2], 'status': 'passed', 'duration_ms': 1,
+    'assertions': [], 'errors': [], 'attachments': [],
+}]}), encoding='utf-8')
+""")
+
+        # 1. Explicit --runtime-url + --upload-token; host MINO_RUNTIME_TOKEN must never leak.
+        self.env.update(MINO_RUNTIME_TOKEN='host-leaked-secret', MINO_UPLOAD_TOKEN='host-upload-secret')
+        res_explicit = self.invoke(
+            '--cases', 'A',
+            '--playwright-cmd', shlex.quote(str(inspector)),
+            '--runtime-url', 'https://nexus.invalid/fabric/runs/run7/runtime',
+            '--upload-token', 'tok-explicit-1',
+        )
+        self.assertEqual(res_explicit['summary']['passed'], 1, res_explicit)
+        obs = json.loads((self.root / 'runtime_observed.json').read_text(encoding='utf-8'))
+        self.assertEqual(obs['runtime_url'], 'https://nexus.invalid/fabric/runs/run7/runtime')
+        self.assertIsNotNone(obs['runtime_file'])
+        self.assertEqual(obs['mode'], 0o600)
+        self.assertFalse(obs['has_runtime_token'])
+        self.assertFalse(obs['has_upload_token'])
+        self.assertEqual(obs['data'], {
+            'url': 'https://nexus.invalid/fabric/runs/run7/runtime',
+            'token': 'tok-explicit-1',
+            'run_id': 'run7',
+            'platform': 'web',
+            'base_url': 'https://example.invalid',
+        })
+        self.assertFalse(Path(obs['runtime_file']).exists())
+        self.assertFalse(list(self.root.glob('mino-report-*')))
+
+        # 2. Auto-derived runtime URL from --upload-url ending in /artifacts (and trailing slash).
+        class DummyUpload(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', 0))
+                body = self.rfile.read(length)
+                if self.path.endswith('/presign'):
+                    self.send_error(404)
+                    return
+                headers = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
+                msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(headers + body)
+                parts = {p.get_param('name', header='content-disposition'): p.get_payload(decode=True)
+                         for p in msg.iter_parts()}
+                digest = hashlib.sha256(parts['file']).hexdigest()
+                resp = json.dumps({'ok': True, 'data': {
+                    'artifact_id': 'a1', 'name': parts['name'].decode(), 'mime': parts['mime'].decode(),
+                    'size': len(parts['file']), 'sha256': digest, 'url': 'https://example.invalid/a1',
+                }}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), DummyUpload)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            for suffix in ('/artifacts', '/artifacts/'):
+                with self.subTest(suffix=suffix):
+                    upload_url = f'http://127.0.0.1:{server.server_port}/fabric/runs/run7{suffix}'
+                    expected_runtime = f'http://127.0.0.1:{server.server_port}/fabric/runs/run7/runtime'
+                    res_auto = self.in_process(
+                        '--cases', 'A',
+                        '--playwright-cmd', shlex.quote(str(inspector)),
+                        '--upload-url', upload_url,
+                        '--upload-token', 'tok-auto-2',
+                    )
+                    self.assertEqual(res_auto['summary']['passed'], 1, res_auto)
+                    obs_auto = json.loads((self.root / 'runtime_observed.json').read_text(encoding='utf-8'))
+                    self.assertEqual(obs_auto['runtime_url'], expected_runtime)
+                    self.assertEqual(obs_auto['mode'], 0o600)
+                    self.assertFalse(obs_auto['has_runtime_token'])
+                    self.assertFalse(obs_auto['has_upload_token'])
+                    self.assertEqual(obs_auto['data'], {
+                        'url': expected_runtime,
+                        'token': 'tok-auto-2',
+                        'run_id': 'run7',
+                        'platform': 'web',
+                        'base_url': 'https://example.invalid',
+                    })
+                    self.assertFalse(Path(obs_auto['runtime_file']).exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
+
+        # 3. Missing upload token does not stage runtime.json, and SAFE_ENV still forwards local MINO_RUNTIME_FILE.
+        local_runtime = self.root / 'local-runtime.json'
+        local_runtime.write_text(json.dumps({'url': 'http://127.0.0.1:1/runtime', 'token': 'dev-tok'}), encoding='utf-8')
+        local_runtime.chmod(0o600)
+        self.env.update(MINO_RUNTIME_FILE=str(local_runtime), MINO_RUNTIME_URL='http://127.0.0.1:1/runtime')
+        res_local = self.invoke(
+            '--cases', 'A',
+            '--playwright-cmd', shlex.quote(str(inspector)),
+            '--upload-token', '',
+        )
+        self.assertEqual(res_local['summary']['passed'], 1, res_local)
+        obs_local = json.loads((self.root / 'runtime_observed.json').read_text(encoding='utf-8'))
+        self.assertEqual(obs_local['runtime_file'], str(local_runtime))
+        self.assertEqual(obs_local['runtime_url'], 'http://127.0.0.1:1/runtime')
+        self.assertFalse(obs_local['has_runtime_token'])
+        self.assertIsNone(stage_runtime(parsed_non_matching, self.root, {}))

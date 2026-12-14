@@ -1,55 +1,62 @@
 ---
 name: overview
-description: Explain Mino architecture and the responsibilities of CCG Fabric, mino-runner, Nexus, Workbench, and the Agent. Use for product questions or tool-boundary clarification; explanation alone does not activate testing.
+description: Explain Mino architecture and the responsibilities of the 9 Golden MCP Primitives, CCG Fabric, mino-runner, @mino/test SDK, MinoNexus, MinoWorkbench, and the Agent. Use for product questions or tool-boundary clarification; explanation alone does not activate testing.
 ---
 
 # Mino overview
 
-Mino converts existing manual cases into reliable, reusable automation with source/evidence traceability. Classify current intent through [mino](../mino/SKILL.md); product development/questions do not start a testing workflow.
+Mino is a deterministic cross-platform verification plane (Web, iOS, Android, Desktop) for AI Coding Agents. Classify current intent through [mino](../mino/SKILL.md); product development, code review, and architecture questions do not start a testing workflow.
 
-## Unified architecture (CCG Fabric + `mino-runner` + COS Server-Proxy)
+## Architecture: 9 Golden Primitives + CCG Fabric + `mino-runner` + `@mino/test`
 
 | Component | Role | Responsibilities | Not responsible for |
 |---|---|---|---|
-| CCG Fabric (`ccg`) | Distributed device & execution plane | Hosts Web/iOS/Android/Desktop (`local:desktop-1`) targets across local/remote nodes, manages exclusive GUI/device leases and job execution, provides E2EE remote live screen-cast | Storing business metadata, choosing test cases, or authoring scripts |
-| `mino-runner` | Stateless native Playwright/Appium CLI executor | Checks out one fixed Git revision, links cached `package-lock.json` deps, runs selected Web, Mobile, or Desktop (`--platform desktop`, Electron `_electron` / Appium Mac2 & Windows via `--app-path` & `--desktop-driver`) specs, emits `MINO_RUNNER_RESULT_JSON:` and uploads artifacts via presigned PUT or Nexus proxy | Running as a daemon, keeping a local run DB, or expanding business scope |
-| MinoNexus | Cloud orchestration service (`https://nexus.minocc.top`) | Project/app/env/account metadata, leases, Fabric run orchestration (`fabric_*` MCP tools), centralized COS server-proxy artifact storage, and run/case status indexes | Editing scripts, direct device control, or inventing assertions |
-| MinoWorkbench | Lightweight report & asset console (`https://workbench.minocc.top`) | Displays centralized run reports, per-case assertions, COS-backed screenshots/traces, and project/env/account assets | Executing tests or altering locked evidence |
-| Agent | Conversation side | Brief → source analysis/locking → native Playwright/Appium authoring → `mino-runner check --json` → fixed-revision formal `fabric_run` → evidence-backed report | Unrequested remote repositories, guessed environments/locators, accepted-as-PASS |
+| **MinoNexus** | Cloud control plane (`https://nexus.minocc.top`) | Exposes **9 Golden MCP Primitives** by default (`MINO_MCP_TOOL_MODE=golden`; optional `progressive` / `full` for enterprise workflows), manages projects, environments, account pools/leases, OTPs, encrypted web auth snapshots, Fabric dispatch, and centralized COS server-proxy / presigned artifact storage | Editing Git repos, direct device control, or inventing assertions |
+| **CCG Fabric (`ccg`)** | Distributed device & GUI plane | Hosts Web, iOS, Android, and Desktop (`local:desktop-1`) targets across local/remote nodes, enforces exclusive device/GUI leases, executes E2EE RPC jobs, and streams remote live screen-cast | Storing business metadata or authoring specs |
+| **`mino-runner`** | Stateless native Playwright/Appium CLI executor | Checks out one fixed 40-char Git SHA, links cached `package-lock.json` deps, runs selected Web, Mobile, or Desktop (`--platform desktop`, Electron `_electron` or Appium Mac2/Windows via `--app-path` & `--desktop-driver`) specs, emits `MINO_RUNNER_RESULT_JSON:`, and uploads screenshots/traces/receipts to centralized COS | Running as a daemon, keeping a local run DB, or modifying business scope |
+| **`mino-radar`** | Local zero-dependency Feishu/Lark watch & triage CLI | Runs 100% on the user's machine over official `lark-cli`, stores raw group chat messages in a local SQLite ledger, drops noise locally with zero cloud calls, triages delivery signals via CN/EN rules (with optional local OpenAI-compatible LLM fallback), and syncs only distilled Delivery Board updates or `POST /fabric/runs` triggers to MinoNexus | Streaming raw company chat logs to cloud MinoNexus or bypassing local confirmation rules |
+| **`@mino/test` SDK** | 1-line Playwright test runtime SDK | Wraps `@playwright/test` with Nexus account leases (`mino.account`), encrypted web auth snapshot reuse (`mino.auth(page, { role, login })`), live OTP fetch (`mino.otp`), and account hygiene (`mino.markTainted`, `mino.release`) | Storing credentials in Git or bypassing Nexus leases |
+| **MinoWorkbench** | Lightweight report & asset console (`https://workbench.minocc.top`) | Displays live run status, per-case `expect(...)` assertions, COS-backed screenshots/Playwright traces, and project/env/account assets | Executing tests or altering locked evidence |
+| **Agent** | Coding & verification side | Inspects targets, writes 1:1 native Playwright/Appium specs with `@mino/test`, verifies locally with `mino-runner check --json`, pushes a fixed 40-char SHA, runs `fabric_run`, and reports evidence-backed verdicts | Creating unrequested remotes, guessing credentials/locators, or claiming queued runs as PASS |
 
-## MCP versus CLI
+## The 9 Golden MCP Primitives (`MINO_MCP_TOOL_MODE=golden`)
 
-| Work | Route |
+| Primitive | Category | Function |
+|---|---|---|
+| `agent_guide` | Discovery | Read server capabilities, rules, and active mode on demand |
+| `project_list` | Control plane | Inspect projects, bound script repos, branches, and environments |
+| `fabric_devices` | Execution | List online CCG Fabric Web/Mobile/Desktop targets and lease state |
+| `fabric_run` | Execution | Dispatch a formal `mino-runner` run against a fixed 40-char Git SHA |
+| `fabric_run_status` | Evidence | Read live/final status, per-case `expect(...)` assertions, COS artifacts, and Workbench report URL |
+| `fabric_runs_list` | Recovery | Inspect recent or in-flight runs before redispatching |
+| `fabric_run_cancel` | Control | Cancel an in-flight run on explicit user request |
+| `resource_account_list` | Accounts | List project test accounts, roles, and lease status |
+| `resource_account_otp` | Accounts | Retrieve OTP/TOTP codes for a leased Nexus account |
+
+## MCP versus local CLI
+
+| Task | Interface |
 |---|---|
-| Nexus + Fabric control plane | Mino MCP: `fabric_devices`, `fabric_run`, `fabric_run_status`, `fabric_runs_list`, `fabric_run_cancel`, `project_list/create/script_repo_set`, `repo_apps_sync/get`, resource/env/account tools |
-| Local runner & device-host readiness | `mino-runner check --json` (Node/npm/git/Playwright browsers/`appium`/`adb`/`xcrun`/`simulators`/`desktop` GUI & drivers) and `ccg` CLI |
-| Local file editing/commit/push | Local Git/workspace; MCP does not edit repositories |
+| Cloud control plane, device inventory, formal runs, accounts/OTP | Mino MCP (`https://nexus.minocc.top/mcp`) |
+| Local host/driver readiness & pre-push dry-runs | `mino-runner check --json`, local `mino-runner run`, and `ccg` CLI |
+| Local Feishu/Lark group chat monitoring & triage | `mino-radar init`, `mino-radar check --json`, `mino-radar watch`, `mino-radar inbox` / `approve` / `dismiss` |
+| Editing specs, committing, pushing fixed 40-char SHAs | Local Git/workspace (MCP never edits repositories) |
 
-Cloud orchestration uses MCP; local readiness/script validation uses CLI. Neither replaces the other.
+## Golden execution flow
 
-## Shared constraints, scoped to actual work
+1. Check bound project and online targets (`project_list`, `fabric_devices`, local `mino-runner check --json`).
+2. Author 1:1 native Playwright/Appium specs under `native/<CASE_ID>.spec.ts` using `@mino/test`, commit `package.json` + `package-lock.json`, and push a fixed 40-char Git SHA.
+3. Dispatch `fabric_run` with the fixed SHA, explicit case IDs, platform (`web`/`ios`/`android`/`desktop`), environment, and target device (`local:desktop-1` with exclusive GUI lease and CCG live screen-cast for Desktop).
+4. CCG Fabric leases the target and invokes stateless `mino-runner`, which runs the specs in a disposable detached worktree, uploads artifacts and `_runner_result.json` to centralized COS, and cleans up on exit.
+5. Inspect `fabric_run_status` and share the MinoWorkbench report URL. Only a completed run with real `expect(...)` assertions and verified COS evidence proves PASS; accepted/queued status, dry-runs, and missing receipts never do.
 
-- Explicit Mino target QA uses formal Fabric runs (`fabric_run` → `mino-runner`), not silent ad-hoc Computer Use/browser/adb/Appium/WDA substitution. Exceptions require an explicit tool request or checked unavailability plus explanation. First testing session uses preflight/routing checks/`agent_guide`; installation/persistent config needs consent. Skill guidance, persistent routing, and administrator tool removal are distinct.
-- Read relevant skills; do not guess app package/URL/repository/environment. Repair internal schema/mapping errors yourself; ask about real missing business choices.
-- Briefly announce major test steps and report factual outcomes; do not silently chain business actions.
-- Do not `gh repo create` or initialize/push a new remote unless explicitly requested. Use the supplied/authorized repository.
-- `app_create` alone is not complete application configuration; see onboarding/repo-config.
-- Missing/erroring MCP tools require concrete tool/step reporting, not Workbench/browser/manual HTTP substitutes.
-- System mutations/install/channel installation/push/formal execution require matching user intent; local tool installation requires consent before running installers.
-- Credentials/one-time tokens never enter replies/logs/memory/commits.
-- Before formal execution, verify local readiness (`mino-runner check --json`), fix unresolved actionable findings, and push a fixed 40-char Git SHA. Repository development checks do not create business testing.
+## Core constraints
 
-## One testing flow
+- Never read `~/.mino`, `~/.codex`, keychains, localhost, or dev ports for auth; use OAuth on `https://nexus.minocc.top/mcp`.
+- Never hardcode or log credentials, OTPs, or E2EE keys; never `gh repo create` or run local installers without user consent.
+- For explicit formal QA, run via CCG Fabric + `mino-runner` rather than silent ad-hoc Computer Use or local script substitutes.
 
-1. Prepare project/script-repository binding/environments/apps using `onboarding` and `repo-config`.
-2. Verify device-host readiness (`mino-runner check --json`) and online Fabric inventory (`fabric_devices`).
-3. Author native Playwright/Appium specs under `native/` (with `package.json` + `package-lock.json`) and verify deterministically before selective commit/push of a fixed 40-char SHA.
-4. Dispatch formal execution via `fabric_run` with the fixed SHA, explicit case IDs, platform (`web`/`ios`/`android`/`desktop`), environment, and target device (e.g. `local:desktop-1` with exclusive GUI lease and CCG live screen-cast for Desktop runs).
-5. CCG Fabric leases the device and invokes stateless `mino-runner`, which executes the selected specs, uploads screenshots/traces/receipts to centralized COS via Nexus presign/proxy, and returns `MINO_RUNNER_RESULT_JSON:`.
-6. Agent inspects `fabric_run_status` (assertions, errors, centralized artifact URLs) and shares the Workbench report URL. Distinguish acceptance, static check, path execution, and expectation verification — only real assertions and verified evidence prove PASS.
+## Skills map
 
-Authoring and formal execution workspaces are separate (`mino-runner` checks out a disposable detached worktree per run and removes it on exit while artifacts persist centrally in COS/Nexus). Offline nodes or missing receipts never prove PASS. Cancellation/reconnect/retry must not replay unknown writes.
-
-## Skills
-
-Use `overview` for architecture; `onboarding` for registration/OAuth/CCG Fabric + `mino-runner`/project/binding; `repo-config` for native `native/` layout, `config.yaml`, and apps; `brief-test` for testing scope/environment/matrices; `analyze-test-case` for manual source; `design-test-cases` for case design; `write-test-cases` for native Playwright/Appium specs; `check-test-cases` for static/readiness checks; `run-test-cases` for formal `fabric_run` execution/evidence; `retain-test-knowledge` for reviewed reuse; `update-skills` for skill updates.
+- **Golden Path**: `mino` (entry) · `onboarding` (5-min setup) · `repo-config` (`native/` layout) · `write-test-cases` (Playwright/Appium + `@mino/test`) · `check-test-cases` (static/readiness checks) · `run-test-cases` (formal `fabric_run` + evidence)
+- **Opt-in Enterprise (`MINO_MCP_TOOL_MODE=progressive`)**: `brief-test` · `analyze-test-case` · `design-test-cases` · `product-context` · `tool-knowledge` · `quality-standards` · `retain-test-knowledge` · `update-skills`

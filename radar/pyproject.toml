@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mino-radar"
+version = "0.1.0"
+description = "Zero-dependency local Feishu (Lark) message monitoring and triage daemon for Mino"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["mino", "feishu", "lark", "radar", "qa", "triage", "delivery-board"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/Cpc0101/mino"
+Repository = "https://github.com/Cpc0101/mino"
+
+[project.scripts]
+mino-radar = "mino_radar.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["mino_radar*"]

@@ -1,38 +1,16 @@
 ---
 name: onboarding
-description: Set up Mino registration/OAuth, consented persistent routing, CCG Fabric (ccg) + mino-runner, then project, script-repository binding, and app synchronization. Use for first connection, missing MCP/Fabric/runner, or requested new nodes/projects; setup alone does not activate business testing.
+description: Five-minute quickstart to connect Mino MCP (9 Golden Primitives), install mino-runner with CCG Fabric (ccg), bind a native script repository, and run your first fabric_run. Setup alone does not activate business testing.
 ---
 
-# Onboarding gates
+# Mino 5-minute quickstart
 
-Goal: CCG Fabric (`ccg`) + `mino-runner` ready on device hosts, MCP available, project bound to script Git, environments/apps synchronized. Report each gate's factual outcome/next step briefly. Local host checks use `mino-runner check --json` / `ccg`, cloud control plane uses MCP, repositories use Git.
+Goal: connect Mino MCP (`https://nexus.minocc.top/mcp`), get `mino-runner` + CCG Fabric (`ccg`) ready on the device host, confirm a bound `native/` script repo, and verify your first `fabric_run`. Ask for user consent before running local installers; never print or commit passwords, OTPs, or E2EE keys.
 
-| Action | Actor |
-|---|---|
-| Registration/login/OAuth consent | User in browser |
-| Installation request/project/repository/app/channel management | Agent through MCP |
-| Consented persistent-routing/local installation, probe/check, file editing/push | Agent locally |
-| One-time install credential | Installation only; never replies/logs/memory/commits |
+## Step 1: Connect MCP (9 Golden Primitives out of the box)
 
-Ask about actual screen/OTP problems rather than guessing/retrying. Workbench: https://workbench.minocc.top. Nexus: https://nexus.minocc.top, MCP: https://nexus.minocc.top/mcp.
-
-## Gate 0: explain the path
-
-Read-only preflight/consented persistent routing → registration/login → OAuth/MCP/`agent_guide` → consented CCG Fabric (`ccg`) + `mino-runner` setup & `mino-runner check --json` verification → project/repository/environment/apps/push/sync. Do not run installers before consent; no config/formal execution/new remote before prerequisites. Use `mino` preflight; unknown is not up-to-date. Skill/runner updates require impact/approval and a new session where needed.
-
-## Gate 1: persistent routing
-
-```bash
-python3 "${CODEX_HOME:-$HOME/.codex}/skills/mino/scripts/install_routing_policy.py" --check
-```
-
-If not current, explain soft skill/MCP guidance versus the persistent managed AGENTS.md block. Ask with preflight consent_actions question/impact, then run --apply yourself after approval. Do not silently edit home or require manual commands. Preserve conflicts/unrelated content. Default CODEX_HOME/AGENTS.md or ~/.codex/AGENTS.md; use --path for another client only if it actually reads AGENTS.md. Explain new-session loading; current behavioral routing still applies without UI fallback. Then registration/login.
-
-## Gate 2: register/login
-
-User opens https://workbench.minocc.top/register or /login. Password minimum eight characters; do not fill/store it. Confirm Workbench home before MCP setup.
-
-## Gate 3: OAuth/MCP
+1. User registers or signs in at `https://workbench.minocc.top/register` (or `/login`).
+2. Add the portless public Mino MCP endpoint to the AI client and complete OAuth consent in the browser:
 
 ```bash
 claude mcp add --transport http mino 'https://nexus.minocc.top/mcp'
@@ -42,75 +20,45 @@ claude mcp add --transport http mino 'https://nexus.minocc.top/mcp'
 { "mcpServers": { "mino": { "type": "http", "url": "https://nexus.minocc.top/mcp" } } }
 ```
 
-User logs in/grants browser consent. Refresh MCP/new session: confirm actual Mino tools → agent_guide first → project_list (empty is valid). OAuth records appear at https://workbench.minocc.top/assistant?tab=mcp. Ask the user to complete blocked consent.
+3. Refresh MCP (or open a new session) and confirm the **9 Golden MCP Primitives** (`MINO_MCP_TOOL_MODE=golden`, default) respond:
+   - Call `agent_guide` and `project_list` (an empty project list is valid on first login).
+   - OAuth authorizations can be reviewed at `https://workbench.minocc.top/assistant?tab=mcp`.
+   - **Stale URL repair**: Only `https://nexus.minocc.top/mcp` is valid. If the client config still points to `:8443` or a dev port, update only that MCP entry, reload MCP, and reauthorize. Never probe `~/.mino`, `~/.codex`, localhost, or manual `/.well-known` URLs.
 
-### Migrate stale MCP URLs
+## Step 2: Install `mino-runner` & verify CCG Fabric (`ccg`)
 
-Only the standard portless 443 endpoint is public. A configured :8443/development address is stale and can propagate wrong authorization resource URLs. Inspect only the current client's Mino URL (claude mcp list or config.toml mcp_servers.mino), change that entry to https://nexus.minocc.top/mcp preserving other fields, reload MCP, verify agent_guide, and reauthorize if needed. This narrowly scoped client-entry repair is the auth-state exception. Do not discover credentials/servers through ~/.mino databases, local Nexus processes, ps/lsof/ports, or manual /mcp/.well-known requests. Then verify CCG Fabric + `mino-runner`.
-
-## Gate 4: CCG Fabric (`ccg`) + `mino-runner` on the device host
-
-All setups use **CCG Fabric (`ccg`)** for device hosting/leases/E2EE remote screen cast and **`mino-runner`** as the stateless Playwright/Appium executor.
-
-### 4.1 Check existing installation & readiness
-
-```bash
-command -v ccg
-command -v mino-runner
-mino-runner check --json
-```
-
-Confirm `ready: true` and the target platform flags (`platforms.web`, `platforms.ios`, `platforms.android`, `platforms.desktop`), Playwright browser caches, `appium`/`adb`/`xcrun`, available `simulators`, and the `desktop` block (`os`, `ready`, `drivers` for `electron`/`mac2`/`windows`/`none`, and `screenshot_tool`) match the requested target. For macOS/Windows Desktop hosts, verify Screen Recording / Accessibility permissions for CCG live screen-cast and install `appium-mac2-driver` (macOS) or `appium-windows-driver` (Windows) only when automating native non-Electron desktop apps; Electron apps run via Playwright `_electron` without Appium.
-
-### 4.2 Consented installation & CCG Fabric E2EE / Nexus connection
-
-Ask for consent BEFORE running any installer. After approval:
+Ask user consent before installing local tools. After approval:
 
 1. **Install `mino-runner`** (Python 3.11+, zero third-party Python dependencies):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/Cpc0101/mino/main/runner/install.sh | bash
    ```
-   (Supports `pipx`, `uv tool`, or `python3 -m pip install --user`; pin a release via `MINO_RUNNER_VERSION` if needed.)
-2. **Install & pair `ccg` (CCG Fabric gateway)** on the device host, configure CCG Fabric E2EE peering with the Nexus Fabric endpoint, and confirm the gateway/agent is running. Never log or commit E2EE keys or Fabric tokens.
-3. **Verify local tooling and MCP inventory**:
-   - Run `mino-runner check --json` locally to verify `node`, `npm`, `git`, Playwright browsers, `appium`, `adb`, `xcrun`, and `simulators`.
-   - Call MCP `fabric_devices` to confirm the host's Web/iOS/Android/Desktop (`local:desktop-1`, holding an exclusive GUI lease with CCG live screen-cast) targets appear online in Nexus (prefixed `<node_id>:<udid>` for multi-node routing; `mino-runner` strips the `<node_id>:` prefix automatically).
+   (Supports `pipx`, `uv tool`, or `python3 -m pip install --user`; set `MINO_RUNNER_VERSION` to pin a release.)
+2. **Verify CCG Fabric (`ccg`) peering**:
+   - Confirm `ccg` is installed, paired over E2EE with the Nexus Fabric endpoint, and running on the device host.
+   - For macOS/Windows Desktop hosts, grant Screen Recording and Accessibility permissions for CCG live screen-cast. Electron apps run via Playwright `_electron` without Appium; install `appium-mac2-driver` (macOS) or `appium-windows-driver` (Windows) only when automating native non-Electron desktop apps.
+3. **Check local readiness and MCP device inventory**:
+   ```bash
+   command -v ccg && command -v mino-runner
+   mino-runner check --json
+   ```
+   - Confirm `ready: true` and the target platform flags (`platforms.web`, `platforms.ios`, `platforms.android`, `platforms.desktop`) plus Playwright browsers or mobile/desktop drivers.
+   - Call MCP `fabric_devices` and confirm the host's Web, iOS, Android, or Desktop (`local:desktop-1`, exclusive GUI lease with CCG live screen-cast) targets appear online.
 
-## Gate 5: project → script repository → apps
+## Step 3: Bind repo & trigger your first `fabric_run`
 
-No skipped steps or unrequested remote creation. Announce actual work/needed facts.
+1. **Select or bind project repository**:
+   - Check `project_list` for the target project and its bound Git `repo_url` / `repo_branch` (or configure the binding in Workbench / `repo-config`). Never run `gh repo create` or initialize a new remote unless the user explicitly asks.
+   - Ensure the repository contains `native/` with `@playwright/test`, `@mino/test`, `package.json`, `package-lock.json`, and at least one `<CASE_ID>.spec.ts` spec.
+2. **Push a fixed 40-char SHA & run**:
+   - Commit and push changes to obtain a fixed 40-char Git SHA (`git rev-parse HEAD`).
+   - Call `fabric_run` with that SHA, the case ID, platform (`web`/`ios`/`android`/`desktop`), environment, and online `device_id` from `fabric_devices`.
+   - Poll `fabric_run_status` and open the returned **MinoWorkbench report URL** to verify real `expect(...)` assertions and COS screenshots/traces.
 
-### 5.1 Project
+## Quickstart complete checklist
 
-project_list selects matching project; if creation is requested and absent, establish name/description and call project_create after the user's confirmation, retaining project_id.
+- MCP `agent_guide`, `project_list`, and `fabric_devices` succeed on `https://nexus.minocc.top/mcp`;
+- `mino-runner check --json` reports `ready: true` for the target platform(s) and `fabric_devices` shows the target online;
+- Project repo has `native/package.json` + `native/package-lock.json` committed, and the first `fabric_run` produces a Workbench report with real assertions.
 
-### 5.2 Repository
-
-Resolve Git URL/branch once. “Create project/configure apps” does not authorize gh repo create. New remote requires an explicit request and established name/visibility. Private Git credentials belong on agent/device hosts, not Nexus.
-
-```text
-project_script_repo_set(project_id, url, branch)
-```
-
-Confirm repo_url/repo_branch via project_list. Prepare a managed local authoring workspace (base bare repo + isolated task git worktree under `~/.mino/authoring/`, separate from business repos) via `python3 "<installed-mino>/scripts/authoring_workspace.py" ensure --project-id <project_id> --repo-url <repo_url> --branch <repo_branch> --task <task_key>`; edit/commit/push only that workspace.
-
-### 5.3 Environment/app identity
-
-Establish existing environment names, one key/platform per app, Android package/iOS bundle_id/Web URL. Follow repo-config: `native/` (`package.json`, `package-lock.json`, `playwright.config.ts`) + `config.yaml` apps without Nexus IDs → `mino-runner check --json` → commit/push → sync identities via MCP `repo_apps_sync` → verify via `repo_apps_get`. `app_create` alone is not complete.
-
-### 5.4 Requirements/cases
-
-Requirement is a feature/document scope registered with `requirement_save` ID/title/source_url; a case is one executable check stored as `native/tests/<group>/<CASE_ID>.spec.ts` (or `native/<CASE_ID>.spec.ts`). Lists locate requirements/sources, not full case steps. Source is maintained externally via official native skills (`source_deliver`), and formal execution stores centralized receipts & COS artifacts in Nexus/Workbench.
-
-Testing flow: brief-test → requirement_save → complete source reading/locking via analyze-test-case → native Playwright/Appium specs under `native/` → `fabric_run`. Setup itself does not imply permission to run business cases.
-
-## Completed setup
-
-- routing policy current;
-- MCP `agent_guide` / `project_list` / `fabric_devices` work;
-- `mino-runner check --json` reports `ready: true` for target platform(s) and requested devices are visible via `fabric_devices`;
-- project/`repo_url`/`repo_branch` configured;
-- `repo_apps_get` returns actual identities and `native/package-lock.json` is committed;
-- local git remote matches project binding.
-
-For requested testing continue brief-test → analyze-test-case → write-test-cases → check-test-cases → run-test-cases. Updates use update-skills.
+Optional: for multi-app `config.yaml` sync see `repo-config`; for persistent `AGENTS.md` routing or enterprise `MINO_MCP_TOOL_MODE=progressive` workflows see `mino` and `update-skills`.

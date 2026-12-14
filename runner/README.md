@@ -52,6 +52,7 @@ The project defaults to `native`. Each ID must match exactly one
 | `--desktop-driver` | Desktop driver selection: `auto` (default), `electron`, `mac2`, `windows`, or `none` |
 | `--device-sn` | Normalizes Fabric `<node_id>:` prefixes (preserving raw UDIDs and `host:port` ADB TCP serials) and sets `DEVICE_SN`, `MINO_DEVICE_SN`, `APPIUM_UDID`, and `IOS_UDID`/`SIMULATOR_UDID` or `ANDROID_SERIAL`; defaults to `FABRIC_DEVICE_SN`, `MINO_DEVICE_SN`, `IOS_UDID`, `SIMULATOR_UDID`, `ANDROID_SERIAL`, then `ADB_SERIAL` |
 | `--upload-url`, `--upload-token` | Default to `MINO_UPLOAD_URL`, `MINO_UPLOAD_TOKEN` |
+| `--runtime-url` | Run-scoped Nexus Runtime API base URL (defaults to `MINO_RUNTIME_URL`, or auto-derived from `--upload-url` by replacing a trailing `/artifacts` with `/runtime`) |
 | `--cache-dir` | Defaults to `~/.cache/mino-runner` |
 | `--timeout` | Positive seconds for the run, default 600. Blocking I/O and cleanup can delay return |
 | `--result-out` | Also write indented JSON, creating parent directories |
@@ -105,6 +106,19 @@ status, duration, nested expect steps, errors and supported attachments.
 A missing or malformed receipt, or no matching tests, gives a case error.
 Any failure or timed-out test fails the case. Interrupted tests give an error.
 A skip prevents a pass even when other tests in the case passed.
+
+### Runtime Config & `@mino/test` Integration
+
+When `--runtime-url` is provided (or auto-derived from an `--upload-url` ending
+in `/artifacts` -> `/runtime`) together with `--upload-token`, `mino-runner`
+stages a temporary `0600` JSON file (`runtime.json`) containing `url`, `token`,
+`run_id`, `platform`, and `base_url`. Child test processes receive
+`MINO_RUNTIME_FILE` and `MINO_RUNTIME_URL` in their environment, while the
+bearer token is never placed in OS environment variables. The `@mino/test` SDK
+automatically reads `MINO_RUNTIME_FILE` to lease/release pool accounts, resolve
+OTP codes, and restore/save encrypted web auth snapshots. For local runs, a
+pre-configured `MINO_RUNTIME_FILE` / `MINO_RUNTIME_URL` is forwarded through
+the runner's environment allowlist.
 
 ## Artifacts and results
 

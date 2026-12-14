@@ -1,75 +1,41 @@
 ---
 name: run-test-cases
-description: Formally run implemented Mino QA cases through CCG Fabric + mino-runner via Nexus MCP, read original assertions/COS evidence, and report or write back results. Use for explicit case execution, authorized run follow-up, or failure analysis; accepted tasks, gestures, and unavailable evidence are not PASS. Do not activate for product development.
+description: Formally run implemented Mino QA cases through CCG Fabric + mino-runner via Nexus MCP, inspect real expect(...) assertions and COS evidence, and report Workbench results. Use for explicit case execution or failure analysis; accepted tasks and unavailable evidence are never PASS.
 ---
 
-# Execute existing cases with bounded context
+# Formal execution via CCG Fabric + `mino-runner`
 
-Reply in the user's language.
+Reply in the user's language. Formal QA execution runs through Nexus Fabric MCP tools (`MINO_MCP_TOOL_MODE=golden`, default), never ad-hoc local scripts or silent Computer Use substitutes.
 
-## CCG Fabric + `mino-runner` formal execution
+## 1. Golden Path execution loop
 
-For native Playwright/Appium repositories running on **CCG Fabric + `mino-runner` + COS Server-Proxy**, use the Nexus Fabric MCP tools for all formal execution and evidence:
+1. **Inspect online targets (`fabric_devices`)**:
+   - Call `fabric_devices` to confirm the target node/device (`<node_id>:<udid>`, `local:desktop-1` for Desktop hosts, or a Web worker) and lease availability.
+   - Desktop targets (`local:desktop-1`) hold an **exclusive GUI lease** with CCG **live screen-cast** (one desktop run per host at a time). Never guess device IDs.
+2. **Recover before redispatch (`fabric_runs_list`)**:
+   - When resuming, retrying after a timeout, or checking an in-flight execution, call `fabric_runs_list` read-only first. Never blindly duplicate an already-admitted run or replay unknown writes.
+3. **Dispatch fixed revision (`fabric_run`)**:
+   - Call `fabric_run` once with the frozen **40-char Git SHA**, explicit `cases`, `platform` (`web`/`ios`/`android`/`desktop`), `device_id`, `project_id` / `env_name`, and a stable `client_request_id`.
+   - For Desktop runs, pass `--app-path` and `--desktop-driver` options (`electron` / `auto` for Playwright `_electron`, or `mac2` / `windows` for Appium native desktop apps).
+   - Run acceptance or queuing is **never** PASS.
+4. **Poll status & read centralized evidence (`fabric_run_status`)**:
+   - Poll `fabric_run_status(run_id=...)` at bounded intervals until terminal.
+   - Inspect per-case statuses, real `expect(...)` assertion records, error traces, centralized **COS** artifact URLs (screenshots, Playwright traces, `_runner_result.json`), and the **MinoWorkbench report URL**.
+5. **Explicit cancellation (`fabric_run_cancel`)**:
+   - Call `fabric_run_cancel(run_id=...)` only when the user explicitly requests cancellation. A cancellation ACK does not guarantee instant worker exit or clear unknown-write isolation.
 
-1. **Inspect online targets**: Call `fabric_devices` to verify the target node/device (`<node_id>:<udid>`, `local:desktop-1` for Desktop hosts, or web worker) and lease availability before dispatching. Desktop targets hold an exclusive GUI lease with CCG live screen-cast (one desktop run per host at a time). Do not guess devices, fall back to retired Scout `case_run`, or bypass Fabric with ad-hoc local commands.
-2. **Recover before redispatch**: Call `fabric_runs_list` (read-only) when resuming or checking for an already-admitted run so you never blindly duplicate an in-flight execution or replay unknown writes.
-3. **Dispatch fixed revision**: Call `fabric_run` once with the frozen 40-char Git SHA, explicit case IDs, target platform (`web`/`ios`/`android`/`desktop`), environment, and device/node target (passing `--app-path` / `--desktop-driver` options for Electron `_electron` or Appium Mac2/Windows desktop apps). Acceptance/queuing is **never** PASS.
-4. **Poll status & read centralized evidence**: Call `fabric_run_status` to track progress and retrieve the final per-case statuses, real `expect(...)` assertion records, error details, centralized COS/Nexus artifact URLs (screenshots, Playwright traces, `_runner_result.json`), and the **MinoWorkbench report URL**.
-5. **Explicit cancellation**: Use `fabric_run_cancel` only when the user explicitly cancels an in-flight run. A cancellation ACK does not imply worker stop or clear unknown-write isolation.
-6. **Honest PASS/evidence rules (unchanged)**:
-   - Only a completed run (`framework_status == "completed"`) with verified per-case assertions and non-empty test execution proves PASS.
-   - Missing or malformed receipts, zero tests executed, skipped tests, upload/evidence gaps when visual proof is required, or accepted/queued status are **never** PASS.
-   - Include the Workbench report URL and concise per-case receipts (assertions/failures/artifact links) in the reply; keep bulky per-case artifacts in Workbench/COS.
+## 2. Honest PASS & reporting rules
 
-## Execute-only path
+- **What proves PASS**: Only `framework_status == "completed"` with non-empty test execution, all required `expect(...)` assertions passing, and verified centralized COS evidence.
+- **What is NEVER PASS**: Queued/accepted status, zero tests executed, skipped tests, missing or malformed receipts, upload/evidence gaps when visual proof is required, static checks, or local `mino-runner run` dry-runs.
+- **Report cleanly**: Share a concise per-case summary (pass/fail/error, key assertions or failure details, COS artifact links) and the **Workbench** report URL in chat; keep bulky artifacts in COS/Workbench.
+- **Distinguish failure causes**: Keep unexecuted, fixture/account-blocked, automation error, and product failure separate. Repair only evidenced script issues; preserve original expectations and never retry a failure without new evidence.
 
-First distinguish completed manual cases from implemented scripts. Missing bindings do not prove missing scripts or justify an immediate whole-task exit: recover the original bounded work package and authorized repository/published mapping. If missing-script authoring is authorized, use write-test-cases; a human correction of an existing execute-only task requires audited `agent_task_reconfigure` on that same task before explicitly changing the local profile. See [asset recovery and mode correction](../mino/references/guide-reuse-the-correct-task-phases.md); do not rebuild locked source/scope, drop unknown writes, or unlink the correct workflow. Completing tests from clearly supplied manual cases includes missing-script implementation as necessary preparation unless authoring is explicitly forbidden or only a specified fixed script/revision may run. Do not ask for authoring authorization again; ask only for missing facts that would change source/scope/expectations. For that explicit fixed-script/no-authoring restriction and proven missing scripts, report the concrete non-final gap.
+## 3. Optional enterprise workflow mode (`MINO_MCP_TOOL_MODE=progressive`)
 
-For confirmed execute-only work, reuse the original task/workflow, locked source, complete case IDs, target and fixed script revision. Do not rerun source reading, initialization, requirement analysis, authoring, preflight, or catalog discovery. Resolve recoverable missing bindings boundedly; they are not permission to reconstruct scope.
-
-Read one `agent_workflow_get(section="execution",limit=5)` with the original environment/app/surface/order. For requested table-tail order use `case_order="source_desc"`; preserve locked sheet bindings. Follow `next_action`; `run_formal` dispatches the exact returned unit and fixed revision/client_request_id, `wait_formal` waits on the existing task. For first-case facts only, use the same query with `section="work_package"`. Never dispatch a truncated manifest.
-
-For an explicit user retest, pair `rerun_case_ids` (a list of original IDs, not a string) with a stable `rerun_request_id` in execution/work_package queries and preserve both exactly in checkpoints, waits and resumed context. Only a new authorized retest request permits a new attempt; `run_full_manifest` uses the returned new stable client_request_id and sealed full-manifest recipe. An already admitted request returns `wait_formal` or `review_formal`: recover that original task/request read-only, do not mint a new ID or redispatch. `review_formal` remains unfinished work until original sealed evidence is judged, required receipts delivered and pending writeback/reconciliation completed; a terminal execution is not a final delivery. These read-only responses never activate a detached/inactive session.
-
-For a selected subset, `run_formal` may return a complete incremental `run` recipe with `rerun_base_run_id`: use it unchanged, including all frozen inputs of each selected case. Preserve unselected original formal PASS receipts without rerunning them; source-table PASS alone is not a formal admission. Unmarked partial/debug results never overlay formal coverage. A missing original recipe is a concrete binding gap. Read [scope, lineage and verdict progress](../mino/references/guide-agent-write-recovery.md) for subset recovery, truncated previews or five minutes of activity without new conclusions.
-
-The retained rerun query is recovery identity, not an endless polling instruction. Do actual judgment/writeback work first; after an evidenced change refresh the original request once and follow the server's deterministic completion/query transition. `writeback` and `reconcile_writeback` are pending actions: use the official native provider skill, verify the original row/object identity, and submit `source_write_receipt` with original write/readback references, hashes and the server candidate's workflow_id/case_id/receipt_set_hash. Unknown writes require a read-only native check and a new receipt with reconciles_request_id pointing to the original request. Never replay unknown writes; only verified readback completes external delivery. `report` means the query is complete, not PASS or final workflow delivery; derive verdicts from sealed evidence and delivery gates. Keep the rerun IDs, request ID and admitted task/client_request_id through reconciliation; never remove the pair to manufacture completion or redispatch. If the deployed server cannot express a supported transition after confirmed review/writeback completion, report that concrete non-final capability gap instead of repeatedly reading the same review preview.
-
-For multi-step QA, announce the real task board before business actions and pass original `agent_task_id`. Use `intent="execute_only"` and actual preparation/verification/report stages, not analysis. With a real session ID and already installed hooks, use the execute-only profile; installation itself still requires confirmation.
-
-## Dispatch → status → evidence → writeback (Shared workflow controls)
-
-Testing admission does not require an external destination or all-case data readiness. Before external writeback, verify the destination with the official skill and preserve original source constraints. Missing output identity is a delivery gap, not permission to rewrite the source or a reason to block otherwise independent testing. Existing equivalent-output metadata is retained as history; see [native output identity](references/guide-equivalent-sheet-output.md).
-
-For tail-first requests, complete the first pending case's authoring/preparation → formal `fabric_run` verdict → durable writeback before preparing the next batch, unless its own evidenced prerequisite blocks it. Two identical no-progress recovery reads mean deliver the concrete missing binding/evidence, not repeat planning. Unexecuted, fixture-blocked, automation-error and product-failed remain distinct; only sealed formal business assertions justify PASS/FAIL colors.
-
-1. Validate only missing/current execution prerequisites (`fabric_devices`, `mino-runner check --json`, fixed 40-char Git SHA, accounts/env in Nexus). Read [ownership/admission](references/guide-ownership-and-prerequisites.md) when a prerequisite is missing. Don't scan unrelated repositories or reread known facts.
-2. Call `fabric_runs_list` first if resuming or recovering a lost ACK; never blindly duplicate an in-flight run. Call `fabric_run` once with the frozen 40-char SHA, explicit case IDs, platform, environment, target device, and stable `client_request_id`. Acceptance is not PASS.
-3. Poll `fabric_run_status(run_id=...)` with bounded intervals while running; no change does not justify re-reading workflow/source/catalog.
-4. Inspect per-case statuses, real `expect(...)` assertion records, error details, and centralized COS/Nexus artifact URLs (screenshots, Playwright traces, `_runner_result.json`) directly from `fabric_run_status`.
-5. Keep bulky artifacts in Workbench/COS; visible chat carries batch summaries, per-case receipts (assertions/failures/artifact links), actionable problems, and the Workbench report URL. Follow [reporting](references/guide-visible-reporting.md) at closeout. Incomplete scope/targets/unknown writes → `final=false`; only `testing_closed=true` permits `final=true`.
-
-When progressive MCP is exposed by the deployed schema, search names for the current action (`tool_search(query="fabric")`, etc.), fetch one selected schema and cache its hash, then `tool_invoke`; do not request the entire catalog. All original task, permission, source and evidence guards still apply.
-
-## Load the exception, not everything
-
-| Concrete need | Reference |
-|---|---|
-| New full-source scope, not execute-only | [Scope gate](references/guide-full-original-scope-before-dispatch.md) |
-| Published baseline binding | [Baseline](references/guide-optional-quality-baseline.md) |
-| Missing inputs or resources | [Preparation/convergence](references/guide-data-preparation-and-convergence.md) |
-| Multi-target/time/statistics attribution | [Frozen receipts](references/guide-statistics-time-and-frozen-multi-target-receipts.md) |
-| Long-running matrix | [Matrix](references/guide-long-running-matrices.md) |
-| Formal Feishu result writeback | [Execute-only details](references/guide-execute-only-preparation-is-not-requirement-analysis.md) |
-
-A preparation/debug pass is not formal verification. Product failures remain failures; repair only proven script/source issues, preserve original expectations, and rerun only affected authorized units. Cancellation ACK is not worker stop; unknown writes retain isolation. Don't retry a failure without new evidence. Hook call/text/time totals are metrics, not hard-stop budgets. Keep context small with bounded reads, cache reuse and compaction. Preserve real blockers and unknown writes; explicit or legacy hard server budgets may be adjusted through the same workflow’s audited adjust_budget action, never by resetting history.
-
-Source/UI drift, mapping repair or stalled probes: read [source/runtime calibration](references/source-runtime-calibration.md). This does not activate a testing workflow for product development.
-
-## Source authority for conflicting expectations
-
-Apply [source authority](../product-context/references/source-authority.md) before treating a source disagreement as a blocker. Functional logic: confirmed chat > PRD > technical > Figma > cases. UI interaction: confirmed chat > Figma > PRD > technical > cases. Preserve the decision audit; same-rank conflicts need explicit replacement evidence, not timestamps or runtime behavior. Only unresolved decisions block dependent cases. Frozen source/revision changes use the supported change mechanism, not silent baseline edits.
-
-## Case-first and standards
-
-For new work apply [case-first execution](../mino/references/case-first.md) and [user standards](../quality-standards/SKILL.md). Freeze the whole source but prepare only the current case; ask immediately for business gaps, read the answer inbox at boundaries and verify before resuming affected cases. Native third-party sources use [official entrypoints](../tool-knowledge/SKILL.md), not Mino execution proxies. Existing execute-only source/script/profile bindings remain unchanged.
+When operating inside an existing locked multi-source workflow or `execute-only` sheet writeback task:
+- Reuse the original `task_id`, `workflow_id`, locked source snapshot, full case manifest, and fixed script revision without re-running source analysis or authoring.
+- Use `agent_workflow_get(section="execution", limit=5)` (with `case_order="source_desc"` for tail-first order, or paired `rerun_case_ids` + `rerun_request_id` for authorized retests) and follow the returned `next_action`.
+- Use audited `agent_task_reconfigure` on the same task for explicit human mode corrections (see [task phase reuse](../mino/references/guide-reuse-the-correct-task-phases.md)).
+- External Feishu/Meegle writeback uses the official native skill plus `source_write_receipt` with verified readback; never replay unknown writes.
+- Load deep workflow references only when required: [write recovery](../mino/references/guide-agent-write-recovery.md), [execute-only details](references/guide-execute-only-preparation-is-not-requirement-analysis.md), [visible reporting](references/guide-visible-reporting.md), [ownership/prerequisites](references/guide-ownership-and-prerequisites.md), and [source calibration](references/source-runtime-calibration.md).

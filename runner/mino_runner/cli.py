@@ -112,6 +112,8 @@ def parse_args(argv):
     for key in ("url", "token"):
         run.add_argument("--upload-" + key, default=os.getenv("MINO_UPLOAD_" + key.upper()))
     run.add_argument("--callback-url", default=os.getenv("MINO_CALLBACK_URL"))
+    run.add_argument("--secrets-url", default=os.getenv("MINO_SECRETS_URL"))
+    run.add_argument("--runtime-url", default=os.getenv("MINO_RUNTIME_URL"))
     run.add_argument("--cache-dir", type=Path, default=Path("~/.cache/mino-runner"))
     run.add_argument("--result-out", type=Path)
     run.add_argument("--timeout", type=float, default=600)

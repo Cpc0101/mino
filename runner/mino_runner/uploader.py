@@ -56,6 +56,22 @@ def upload_bytes(url, token, case_id, name, mime, payload, control):
         return upload(url, token, case_id, meta, stream, control)
 
 
+ACCOUNT_FIELDS = {"id": "MINO_ACCOUNT_ID", "username": "MINO_ACCOUNT_USERNAME", "email": "MINO_ACCOUNT_EMAIL",
+                  "phone": "MINO_ACCOUNT_PHONE", "password": "MINO_ACCOUNT_PASSWORD", "otp": "MINO_ACCOUNT_OTP"}
+
+
+def fetch_secrets(url, token, control):
+    """Fetch the run's leased account once from Nexus; returns MINO_ACCOUNT_* values."""
+    data = _post(url, token, b"{}", {"Content-Type": "application/json"}, control, require_200=True)
+    account = data.get("account") if isinstance(data, dict) else None
+    if account is None:
+        return {}
+    if not isinstance(account, dict):
+        raise ValueError("Malformed run secrets response")
+    return {env: str(account[key]) for key, env in ACCOUNT_FIELDS.items()
+            if isinstance(account.get(key), (str, int)) and str(account[key])}
+
+
 def send_callback(url, token, payload, timeout=15):
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")

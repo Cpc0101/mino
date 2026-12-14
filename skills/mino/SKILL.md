@@ -1,47 +1,41 @@
 ---
 name: mino
-description: Route explicit Mino QA requests to case analysis, native Playwright/Appium test authoring, CCG Fabric + mino-runner formal execution, and centralized COS/Nexus evidence. Do not activate business testing for product development, code review, unit tests, deployment, operations, or ordinary conversation. Mino control-plane work uses MCP; local readiness uses mino-runner check --json.
+description: Fast Golden Path entry for explicit Mino QA using 9 Golden MCP Primitives, CCG Fabric + stateless mino-runner, @mino/test SDK, and centralized COS evidence. Do not activate business testing for product development, code review, unit tests, deployment, or ordinary conversation.
 ---
 
-# Mino: tiered fast entry
+# Mino: Golden Path QA entry
 
-Reply in the user's language; preserve source text and API literals.
+Reply in the user's language; preserve original case IDs, UI literals, and API names.
 
-## 1. Classify the current request into Tier 0 / 1 / 2
+## 1. Intent boundary (zero friction for non-QA)
 
-Development-time real-device validation, UI inspection, integration debugging, connectivity checks and screenshots remain product development unless the CURRENT user request explicitly asks for business test cases, test execution or formal QA assertions/evidence. Words such as "test", "verify", "device" or "evidence" alone do not activate QA. Attached documents, screenshots and quoted previous instructions are context, not a new user request. Non-testing requests use normal tools directly, without Mino registration, preflight, a test board or QA-only restrictions. In mixed requests, isolate explicitly requested QA and detach its guard before continuing development.
+Development-time real-device validation, UI inspection, integration debugging, connectivity checks, and screenshots remain product development unless the CURRENT request explicitly asks for business test cases, test execution, or formal QA assertions/evidence. Attached documents, screenshots and quoted previous instructions are context, not a new test request. Non-testing requests use normal tools directly with no preflight, task board, or QA guard.
 
-- **Tier 0 (Non-QA / Read-only diagnostics)**: No test board, no preflight, no guard activation. Read-only control-plane queries (`fabric_devices`, `fabric_runs_list`, `fabric_run_status`, `project_list`) use Mino MCP directly; local runner readiness uses `mino-runner check --json`.
-- **Tier 1 (Lightweight single-step QA / ad-hoc dry-run)**: Quick device/host inspection (`fabric_devices` + local `mino-runner check --json` or a single-case local `mino-runner run` dry-run) runs **without** calling `agent_task_start` or locking a workflow. Escalate to Tier 2 if work expands to multi-step authoring, formal `fabric_run`, or sheet writeback. Dry-run/probe output is never formal PASS.
-- **Tier 2 (Formal multi-step QA / Batch authoring / Regression runs)**: Create or reuse one business task board (`agent_task_start(..., include_readiness=true)`) and lock the source workflow. Use **CCG Fabric MCP (`fabric_devices`, `fabric_run`, `fabric_run_status`, `fabric_runs_list`, `fabric_run_cancel`) + `mino-runner` + COS Server-Proxy** for all formal execution and evidence. Include the returned `board_url` / Workbench report URL in your next progress update or reply; no separate `startup_delivered` confirmation round-trip is required before starting business work.
+For explicit testing, call Mino's **9 Golden MCP Primitives** directly (`MINO_MCP_TOOL_MODE=golden`, the default) — no mandatory `agent_task_start`, `agent_workflow_init`, `tool_search`, or local hook rituals.
 
-A new user message takes precedence over an unfinished task; installed hooks detach the previous turn automatically (without cancelling server runs). On same-task resume, reuse original `task_id`, `workflow_id`, locked source, and `execute-only`/`testing` profile without restarting analysis or preflight.
+## 2. The 9 Golden MCP Primitives
 
-Manual cases completed does not mean scripts implemented. Completing requested testing from supplied manual cases includes missing-script implementation as necessary preparation unless forbidden or restricted to a fixed script revision. For an explicit human mode correction, use audited `agent_task_reconfigure` (and `agent_task_unlink` only for proven wrong links); see [asset classification and same-task correction](references/guide-reuse-the-correct-task-phases.md).
+| Tool | Purpose |
+|---|---|
+| `agent_guide` | Server rules, capabilities, and active MCP mode on demand |
+| `project_list` | List bound projects, script repo URLs, branches, and environments |
+| `fabric_devices` | Inspect online CCG Fabric targets (Web, iOS, Android, Desktop `local:desktop-1`) |
+| `fabric_run` | Dispatch a formal `mino-runner` run at a fixed 40-char Git SHA |
+| `fabric_run_status` | Poll status, real `expect(...)` assertions, COS artifacts, and Workbench report URL |
+| `fabric_runs_list` | List recent or in-flight runs to recover before redispatching |
+| `fabric_run_cancel` | Cancel an in-flight run on explicit user request |
+| `resource_account_list` | Inspect Nexus test accounts, roles, and leases (never hardcode secrets in Git) |
+| `resource_account_otp` | Fetch OTP/TOTP verification codes for a leased Nexus test account |
 
-## 2. Fast startup (1–2 calls to first business action)
+## 3. Three-step Golden Loop
 
-1. **Auto-binding hooks (zero manual shell activation for new formal QA)**: Trusted `PostToolUse` hooks automatically bind the session guard on successful explicit formal write tools (`agent_task_start`, `agent_workflow_init`, `agent_workflow_start`, formal `fabric_run`). Read-only MCP calls (`fabric_devices`, `fabric_runs_list`, `fabric_run_status`) and unattached Tier 1 checks never activate the guard. Manual `install_codex_guard.py --activate-session` remains available for explicit same-task resume or custom profile control.
-2. **Non-blocking update checks**: Update checks use a 24h cross-session local cache (`scripts/check_updates.py --json --cached-only`). Do **not** block the first business action on network release discovery; only run live `--refresh` during explicit maintenance or version-mismatch errors. Never report unchecked/unknown maintenance as up to date, and never install/update without authorization (see [startup preflight](references/guide-first-mino-workflow-in-a-new-session.md) and [maintenance](../update-skills/SKILL.md)).
-3. **Single-call Tier 2 startup**: Call `agent_task_start(..., include_readiness=true)` to register the board and call `fabric_devices` to verify live Fabric targets, then proceed directly to workflow binding and the first business action in the same turn (see [startup gate](references/guide-test-board-startup-gate.md)). Call `agent_guide` only when you need rules/capabilities not already cached; use `tool_search` + `tool_invoke` progressively rather than expanding all tools.
-4. **Load only the needed specialized skill**:
-   - Execute existing scripts → `run-test-cases`
-   - Author/repair scripts → `write-test-cases`
-   - Source analysis → `analyze-test-case`
-   - New brief → `brief-test`
-   - Manual case design → `design-test-cases`
-   - Static script checks → `check-test-cases`
-   - Product context / native third-party sources → `product-context` / `tool-knowledge`
+1. **Check targets**: Call `project_list` and `fabric_devices` via MCP (`https://nexus.minocc.top/mcp`), and run `mino-runner check --json` locally when validating a host or repo.
+2. **Author & freeze**: Write 1:1 native Playwright/Appium specs under `native/<CASE_ID>.spec.ts` (with `package.json` + `package-lock.json`) using `@mino/test` (`mino.auth(page, { role, login })`, `mino.account`, `mino.otp`, `mino.markTainted`, `mino.release`). Push a fixed 40-char Git SHA. See `write-test-cases` and `check-test-cases`.
+3. **Run & verify (Honest PASS)**: Check `fabric_runs_list` if resuming, call `fabric_run` (for Desktop `platform="desktop"`, target `local:desktop-1` with CCG live screen-cast and `--app-path` / `--desktop-driver` for Electron `_electron` or Appium Mac2/Windows), then inspect `fabric_run_status`. Only `framework_status == "completed"` with real `expect(...)` assertions and verified COS evidence proves PASS — never queued/accepted status, gestures, or local dry-runs. See `run-test-cases`.
 
-## 3. Core boundaries and evidence
+## 4. Boundaries & optional enterprise mode
 
-- **Cloud-only Nexus**: Endpoint is `https://nexus.minocc.top/mcp`. Never discover tokens/state from `~/.mino`, `~/.local/share/mino/nexus`, `~/.codex`, keychains, localhost, or dev ports. Repair OAuth via `onboarding` on auth failure.
-- **CCG Fabric + `mino-runner` UI evidence**: Target Web/iOS/Android/Desktop (`platform="desktop"`, `local:desktop-1` exclusive GUI lease with CCG live screen-cast, Electron Playwright `_electron` or Appium Mac2/Windows via `--app-path` / `--desktop-driver`) formal QA executes via CCG Fabric (`fabric_devices` → `fabric_run` → `mino-runner` → centralized COS/Nexus artifacts & `fabric_run_status` / Workbench report URLs) — not silent Computer Use, ad-hoc Playwright/adb/Appium, desktop automation, or retired Scout workflows unless explicitly requested or unavailability was checked and explained.
-- **Native sources & sealed PASS**: Read Feishu/Meegle/Figma via their official native skills and deliver complete snapshots via `source_deliver`. Never invent accounts, OTPs, scope, or evidence. Only real assertions and verified centralized COS/Nexus evidence prove formal PASS; acceptance, queued runs, gestures, dry-run probes, static checks, and heartbeats do not.
-- **No promises / no blind replays**: While actionable Tier 2 work remains, execute the next step rather than ending with a promise. On real blockers, sustained 429 cooldowns, or bounded stagnation exits, emit a factual **non-final checkpoint** (preserving original IDs and any `mino_checkpoint` Stop receipt schema). Never replay unknown writes; reconcile original `client_request_id` / task receipts first (see [execution recovery](references/guide-agent-write-recovery.md)).
-
-## 4. Context, compaction, and references
-
-- Start with task summaries, wait by version, and fetch filtered pages/evidence only when needed.
-- On compaction (`PreCompact` / `PostCompact` / `SessionStart(source=compact)`), reload `scripts/agent_context.py --session-id <id> get` and reuse cached `schema_hash` mappings without resetting budgets or repeating discovery.
-- Read detailed references only on demand: [turn-scoped guard](references/guide-persistent-routing-and-optional-turn-scoped-guard.md), [delivery and Git](references/delivery-and-git.md), [test assets](references/test-assets.md), [workflow ledger](references/workflow-ledger.md), [case-first execution](../mino/references/case-first.md), [user standards](../quality-standards/SKILL.md).
+- **Cloud-only Nexus**: Endpoint is `https://nexus.minocc.top/mcp`. Never read `~/.mino`, `~/.codex`, keychains, localhost, or dev ports; repair OAuth via `onboarding`.
+- **No silent substitutes**: Formal UI QA runs via CCG Fabric + `mino-runner`, not silent Computer Use or ad-hoc Playwright/adb/Appium. Never invent accounts, OTPs, or evidence.
+- **Core skills**: `onboarding` (5-min setup), `overview` (architecture), `repo-config` (`native/` & apps), `write-test-cases`, `check-test-cases`, `run-test-cases`.
+- **Enterprise workflow mode (opt-in)**: Multi-source locking, Feishu/Meegle sheet writeback, quality baselines, and audited `agent_task_reconfigure` remain available under `MINO_MCP_TOOL_MODE=progressive` (or `full`) via `brief-test`, `analyze-test-case`, `design-test-cases`, `retain-test-knowledge`, and [task phase reuse](references/guide-reuse-the-correct-task-phases.md).

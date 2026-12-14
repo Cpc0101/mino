@@ -9,7 +9,7 @@ import tempfile
 from .appium_session import appium_session, mobile_device_env, normalize_device_sn
 from .cache import checkout, link_dependencies, lock_digest
 from .desktop_session import capture_desktop_screenshot, desktop_session, resolve_desktop_driver
-from .uploader import collect
+from .uploader import ACCOUNT_FIELDS, collect, fetch_secrets
 
 
 SAFE_ENV = (
@@ -22,6 +22,7 @@ SAFE_ENV = (
     "MINO_DEVICE_SN", "APPIUM_UDID", "IOS_UDID", "SIMULATOR_UDID", "ANDROID_SERIAL",
     "MINO_ACCOUNT_ID", "MINO_ACCOUNT_USERNAME", "MINO_ACCOUNT_EMAIL",
     "MINO_ACCOUNT_PHONE", "MINO_ACCOUNT_PASSWORD", "MINO_ACCOUNT_OTP",
+    "MINO_RUNTIME_URL", "MINO_RUNTIME_FILE",
 )
 
 REPORTER = r"""
@@ -65,6 +66,103 @@ module.exports = class Reporter {
 """
 
 MIMES = {"image/png", "application/zip", "application/json", "text/html"}
+
+# Loaded into Node processes via NODE_OPTIONS. Wraps process.env in a Proxy that serves
+# MINO_ACCOUNT_* directly from the 0600 file on property access without calling setenv(3), so
+# credentials never enter OS environ (ps eww / /proc/*/environ) or leak to spawned child processes.
+ACCOUNT_PRELOAD = r"""
+const file = process.env.MINO_ACCOUNT_FILE;
+if (file) {
+  try {
+    const raw = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+    const secrets = Object.create(null);
+    for (const [key, value] of Object.entries(raw))
+      if (/^MINO_ACCOUNT_[A-Z]+$/.test(key) && typeof value === 'string' && value)
+        secrets[key] = value;
+    const base = process.env;
+    const proxy = new Proxy(base, {
+      get(target, prop) {
+        if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(secrets, prop) && target[prop] === undefined)
+          return secrets[prop];
+        return Reflect.get(target, prop, target);
+      },
+      has(target, prop) {
+        if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(secrets, prop))
+          return true;
+        return Reflect.has(target, prop);
+      },
+      set(target, prop, value) {
+        if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(secrets, prop))
+          delete secrets[prop];
+        target[prop] = value;
+        return true;
+      },
+      deleteProperty(target, prop) {
+        if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(secrets, prop))
+          delete secrets[prop];
+        return Reflect.deleteProperty(target, prop);
+      },
+    });
+    Object.defineProperty(process, 'env', {value: proxy, configurable: true, enumerable: true, writable: true});
+  } catch (error) {
+    process.emitWarning('mino-runner could not load account file: ' + error.message);
+  }
+}
+"""
+
+
+def stage_account(args, tmp, env, control):
+    url = getattr(args, "secrets_url", None)
+    if not url:
+        return
+    for key in ACCOUNT_FIELDS.values():
+        env.pop(key, None)
+    values = fetch_secrets(url, args.upload_token, control)
+    if not values:
+        return
+    account = Path(tmp) / "account.json"
+    fd = os.open(account, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(values, handle)
+    preload = Path(tmp) / "account-preload.cjs"
+    preload.write_text(ACCOUNT_PRELOAD, encoding="utf-8")
+    env["MINO_ACCOUNT_FILE"] = str(account)
+    env["NODE_OPTIONS"] = "--require " + json.dumps(str(preload))
+
+
+def resolve_runtime_url(args):
+    explicit = getattr(args, "runtime_url", None)
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    upload_url = getattr(args, "upload_url", None)
+    if isinstance(upload_url, str) and upload_url.strip():
+        cleaned = upload_url.strip().rstrip("/")
+        if cleaned.endswith("/artifacts"):
+            return cleaned[:-len("/artifacts")] + "/runtime"
+    return None
+
+
+def stage_runtime(args, tmp, env):
+    env.pop("MINO_RUNTIME_TOKEN", None)
+    env.pop("MINO_UPLOAD_TOKEN", None)
+    runtime_url = resolve_runtime_url(args)
+    token = getattr(args, "upload_token", None)
+    if not runtime_url or not token:
+        return None
+    runtime_path = Path(tmp) / "runtime.json"
+    payload = {
+        "url": runtime_url,
+        "token": token,
+        "run_id": getattr(args, "run_id", "") or "",
+        "platform": getattr(args, "platform", "") or "",
+        "base_url": getattr(args, "base_url", None) or "",
+    }
+    fd = os.open(runtime_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle)
+    env["MINO_RUNTIME_FILE"] = str(runtime_path)
+    env["MINO_RUNTIME_URL"] = runtime_url
+    return runtime_path
 
 
 def new_case(case_id):
@@ -190,6 +288,8 @@ def execute(args, result, control, app_path=None, desktop_driver="auto"):
                 if value:
                     env[key] = value
             env.update(mobile_device_env(args.platform, device_sn))
+            stage_account(args, tmp, env, control)
+            stage_runtime(args, tmp, env)
             effective_app_path = app_path if app_path is not None else getattr(args, "app_path", None)
             effective_driver = (
                 desktop_driver
