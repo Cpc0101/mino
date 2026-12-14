@@ -157,6 +157,7 @@ def _skill_roots() -> list[Path]:
     defaults = ("cursor", "claude")
     candidates = [Path(codex_home).expanduser() / "skills"]
     candidates.extend(Path(f"~/.{name}/skills").expanduser() for name in defaults)
+    candidates.append(Path("~/.gemini/config/plugins/migrated-settings/skills").expanduser())
     return [path for path in candidates if path.exists()]
 
 
@@ -261,7 +262,18 @@ def _fallback_scout_check(timeout: float) -> dict[str, Any]:
 def _check_scout(timeout: float) -> tuple[dict[str, Any], list[str]]:
     exe = shutil.which("mino-scout")
     if not exe:
-        return {"state": "not_installed", "reason": "PATH 中没有 mino-scout"}, []
+        runner = shutil.which("mino-runner")
+        if runner:
+            return {
+                "state": "current",
+                "executor": "mino-runner",
+                "path": runner,
+                "method": "mino-runner",
+                "update_available": False,
+                "requires_confirmation": False,
+                "reason": "使用新架构 CCG Fabric + mino-runner，无需安装旧版 mino-scout",
+            }, []
+        return {"state": "not_installed", "reason": "PATH 中没有 mino-scout 或 mino-runner"}, []
     try:
         result = subprocess.run(
             [exe, "update-check"],

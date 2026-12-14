@@ -46,7 +46,7 @@ Only these evidence channels:
 
 | Channel | Proves |
 |---|---|
-| scout_ui | Target UI facts recorded through Scout |
+| fabric_ui | Target UI facts recorded through CCG Fabric + `mino-runner` |
 | ops_readback | Operational query/write readback |
 | external_measure | Exported-file/slicer/other non-UI measurements |
 

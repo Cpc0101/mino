@@ -1,3 +1,9 @@
+## 0.1.72 · 2026-12-14
+
+- 全面切换核心技能与持久路由模板至 CCG Fabric + `mino-runner` + COS 中心化产物架构，移除旧版 `mino-scout` / `debug_case` / `case_run` 路由分支。
+- 更新 `check-test-cases` 为 `mino-runner check --json` 与 `native/` Playwright/Appium 静态与本地 dry-run 检查门禁。
+- Hook 自动绑定（`mino_binding.py`）支持 `mcp__mino__fabric_run`；`check_updates.py` 优先识别 `mino-runner` 不再提示安装旧版 Scout，并纳入 Antigravity 插件技能目录。
+
 ## 0.1.67 · 2026-12-10
 
 - 更新路由发布 fixture：调试派发携带稳定 `client_request_id`，仍验证 localhost/dev-port 命令受限而合规工具参数不被误拦。

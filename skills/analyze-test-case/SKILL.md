@@ -9,7 +9,7 @@ Respond in the user's language; retain source text and UI literals.
 
 Read [feedback-driven review](../mino/references/feedback-driven-review.md) when reviewing negative-action triggers or missing batch coverage, and [execution discipline](../mino/references/execution-discipline.md) for testing. Investigate/ask about gaps immediately; do not invent accounts/change source expectations. Formal terminal receipts are visible; debugging/preparation is not PASS.
 
-Convert existing manual cases into executable, reusable Python: fix WHAT to verify first, then determine HOW on real Scout devices. Python/flows/scripts remain available; the snapshot describes manual cases, not a new action language. A prompt, empty sheet, or unresolved environment/surfaces/scope goes through [brief-test](../brief-test/SKILL.md) first. Preserve its `in_scope` while locking the original full case set.
+Convert existing manual cases into executable, reusable native Playwright/Appium specs under `native/`: fix WHAT to verify first, then determine HOW on real CCG Fabric targets via `mino-runner`. A prompt, empty sheet, or unresolved environment/surfaces/scope goes through [brief-test](../brief-test/SKILL.md) first. Preserve its `in_scope` while locking the original full case set.
 
 ## Source versus implementation
 
@@ -28,7 +28,7 @@ Obtain a successful `read_id` through native `source_deliver`, or `case_source_l
 For each case:
 
 - Preconditions: environment/build/account identity/state/permissions/data; distinguish known, device-verifiable, and unavailable prerequisites.
-- Actions: source goal/apps/pages/data. Text labels are not selectors; verify real locators through Scout.
+- Actions: source goal/apps/pages/data. Text labels are not selectors; verify real locators against the target environment via `mino-runner` / CCG Fabric.
 - Expectations: check requirement/technical design/decisions and distinguish headers, filters, business groups, forms, and historical data. Split all atomic checks into facts, observable evidence, and assertions. Opening/clicking is not the expected business result.
 - Cleanup: changes, provably reversible operations, and writes that must not be blindly repeated.
 

@@ -1,9 +1,9 @@
 ---
 name: write-test-cases
-description: Implement or repair existing manual QA cases as native Playwright/Appium specs compatible with mino-runner (or legacy MinoScout Python scripts) with source mapping, verified locators, and effective assertions. Use for explicit business test-script authoring, not product code or ordinary unit tests; source analysis uses analyze-test-case.
+description: Implement or repair existing manual QA cases as native Playwright/Appium specs compatible with mino-runner with source mapping, verified locators, and effective assertions. Use for explicit business test-script authoring, not product code or ordinary unit tests; source analysis uses analyze-test-case.
 ---
 
-# Author test scripts progressively (Native Playwright/Appium + `mino-runner` primary)
+# Author test scripts progressively (Native Playwright/Appium + `mino-runner`)
 
 Preserve original case text/IDs and answer in the user's language.
 
@@ -13,7 +13,7 @@ This skill is for implementing/repairing case scripts, not executing already imp
 
 Completed manual cases are authoring inputs, not implemented scripts. Completing requested testing from clearly supplied manual cases includes missing-script implementation as necessary preparation unless explicitly forbidden or restricted to a specified fixed script/revision; do not ask again for authoring authorization. Missing bindings first need bounded recovery of the original work package and authorized repository/published mappings, not an assumption of missing scripts. When authoring is already authorized, implement only proven missing units from coverage.next_units without rereading/reinitializing the locked source or adding requirement analysis. A human correction of a wrongly execute-only task uses [audited same-task agent_task_reconfigure](../mino/references/guide-reuse-the-correct-task-phases.md); only its successful same-task full + authoring response synchronizes an active task-bound local profile to testing. `agent_task_unlink` removes only proven wrong associations. Match the current source identity, not project/title or an old CSV; a new QA without a matching source lock reads and locks its own full source. Preserve the original task/board/workflow, source/scope/order/inputs, fixed in-flight revisions, receipts and all unknown-write recovery IDs. A local profile change or agent_task_event is not a control-plane mode correction.
 
-## Native Playwright/Appium specs for `mino-runner` (Primary)
+## Native Playwright/Appium specs for `mino-runner`
 
 For CCG Fabric + `mino-runner` repositories (`native/` subdir by default), write standard Playwright Test TypeScript specs compatible with `mino-runner run --cases <ID1,ID2> ...`:
 
@@ -28,20 +28,17 @@ For CCG Fabric + `mino-runner` repositories (`native/` subdir by default), write
    - Web: read `process.env.BASE_URL`.
    - Mobile (`ios` / `android`): connect via `process.env.APPIUM_SESSION_URL` (managed per run by `mino-runner`), read `process.env.APP_BUNDLE_ID`, and use normalized device IDs (`MINO_DEVICE_SN` / `DEVICE_SN` / `APPIUM_UDID`, plus `IOS_UDID` & `SIMULATOR_UDID` on iOS or `ANDROID_SERIAL` on Android — Fabric `<node_id>:` prefixes are already stripped).
    - Desktop (`platform="desktop"`, target `local:desktop-1`): read `process.env.MINO_DESKTOP_APP` / `MINO_APP_PATH` / `MINO_BUNDLE_ID` / `MINO_DESKTOP_DRIVER` / `MINO_DESKTOP_OS`. Launch Electron apps directly with Playwright `_electron.launch({ executablePath: process.env.MINO_APP_PATH })` (`--desktop-driver electron` or `auto` without Appium), or connect native macOS/Windows specs to `process.env.APPIUM_SESSION_URL` under `--desktop-driver mac2` / `windows`. Failed desktop cases without a PNG attachment automatically capture a fallback OS screenshot (`desktop-failure.png`).
-   - Keep accounts, tokens, and OTP policies in Nexus, never in Git.
+   - Keep accounts, tokens, and OTP policies in Nexus (`resource_account_*` / `resource_account_otp`), never in Git.
 4. **Verify locally, then push a fixed 40-char Git SHA**:
    - Run `mino-runner check --json` to confirm Node/npm/Playwright/mobile/desktop readiness.
    - Run a local dry-run with `mino-runner run --run-id local-check --repo "$PWD" --sha "$(git rev-parse HEAD)" --platform <web|ios|android|desktop> [--app-path <path_or_bundle_id> --desktop-driver auto] --cases <CASE_ID>` to verify real assertions and artifacts (local dry-runs do not claim formal PASS).
-   - Selectively commit, push, verify remote 40-char SHA, and hand off to `run-test-cases` for formal `fabric_run`.
+   - Follow [delivery/Git](../mino/references/delivery-and-git.md): selectively commit, push, verify remote 40-char SHA, and hand off to `run-test-cases` for formal `fabric_run`.
 
-## Author one proven path, then the next batch (Legacy Scout Python & shared rules)
+## Authoring discipline & quality gates
 
-1. Read [objects/script structure](references/guide-objects-and-script-structure.md) and [steps/assertions](references/guide-steps-and-verdicts.md) for the script being written. One file owns one business case, uses original source refs, and registers actual assertions. Don't preload unrelated API/visual/network/long-flow references.
-2. Resolve only missing method signatures: when available in the deployed schema, progressive MCP `tool_search` index → exact name schema → `tool_invoke`; otherwise the current directly exposed tool or `case_api` category. Cache schemas; don't discover every tool/capability.
-3. Use the local authoring workspace with `debug_case/debug_case_execute`; real Scout observations establish locators and assertions. No silent Computer Use/Playwright/adb bypass, invented controls, coordinates, accounts, credentials, or source expectations. Read [visual/locator rules](references/guide-visual-evidence-and-locators.md) only for that need.
-4. Prefer deterministic text/state/count/value assertions. Semantic LLM/VLM assertion calls require explicit source-linked MODEL_POLICY, bounded calls/time and actual usage records. Read [app capabilities](references/guide-app-capabilities.md) only for relevant assertions; [assertion/model details](references/assertions-and-models.md) for a genuine model exception. External Agent context costs and Scout model usage are separate; unknown usage stays unknown.
-5. Use debug execution to verify the path, not to claim formal PASS. Fix only the evidenced issue. Close the debug session and verify stop/resource boundaries before formal dispatch. Follow [authoring procedure](references/guide-authoring-procedure.md) and [delivery/Git](../mino/references/delivery-and-git.md) for batch checks, selective commits, push and remote SHA readback.
-6. Run `mino-scout check --require-cases .`, fix actionable findings, rerun. Formal verification uses fixed revision and the original workflow via `run-test-cases`. Only Scout assertions and full source/target coverage prove the result.
+1. One spec file owns one business case, preserves original case IDs and expectations, and registers actual `expect(...)` assertions. Do not invent controls, accounts, credentials, or source expectations.
+2. Prefer deterministic text/state/count/value assertions. Do not use silent ad-hoc Computer Use or retired `mino-scout` / `debug_case` / `case_run` paths.
+3. Use local `mino-runner run` dry-runs only to verify locators and assertions during authoring, never to claim formal PASS. Fix only evidenced issues, push the fixed 40-char SHA, and run formally via `fabric_run` in `run-test-cases`.
 
 ## Read only the needed extension
 

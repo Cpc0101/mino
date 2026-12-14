@@ -1,17 +1,17 @@
 ---
 name: run-test-cases
-description: Formally run implemented Mino QA cases through CCG Fabric + mino-runner via Nexus MCP (or legacy Scout case_run), read original assertions/COS evidence, and report or write back results. Use for explicit case execution, authorized run follow-up, or failure analysis; accepted tasks, gestures, and unavailable evidence are not PASS. Do not activate for product development.
+description: Formally run implemented Mino QA cases through CCG Fabric + mino-runner via Nexus MCP, read original assertions/COS evidence, and report or write back results. Use for explicit case execution, authorized run follow-up, or failure analysis; accepted tasks, gestures, and unavailable evidence are not PASS. Do not activate for product development.
 ---
 
 # Execute existing cases with bounded context
 
 Reply in the user's language.
 
-## CCG Fabric + `mino-runner` formal execution (Primary)
+## CCG Fabric + `mino-runner` formal execution
 
-For native Playwright/Appium repositories running on **CCG Fabric + `mino-runner` + COS Server-Proxy**, use the Nexus Fabric MCP tools as the primary formal execution and evidence path:
+For native Playwright/Appium repositories running on **CCG Fabric + `mino-runner` + COS Server-Proxy**, use the Nexus Fabric MCP tools for all formal execution and evidence:
 
-1. **Inspect online targets**: Call `fabric_devices` to verify the target node/device (`<node_id>:<udid>`, `local:desktop-1` for Desktop hosts, or web worker) and lease availability before dispatching. Desktop targets hold an exclusive GUI lease with CCG live screen-cast (one desktop run per host at a time). Do not guess devices or bypass Fabric with ad-hoc local commands.
+1. **Inspect online targets**: Call `fabric_devices` to verify the target node/device (`<node_id>:<udid>`, `local:desktop-1` for Desktop hosts, or web worker) and lease availability before dispatching. Desktop targets hold an exclusive GUI lease with CCG live screen-cast (one desktop run per host at a time). Do not guess devices, fall back to retired Scout `case_run`, or bypass Fabric with ad-hoc local commands.
 2. **Recover before redispatch**: Call `fabric_runs_list` (read-only) when resuming or checking for an already-admitted run so you never blindly duplicate an in-flight execution or replay unknown writes.
 3. **Dispatch fixed revision**: Call `fabric_run` once with the frozen 40-char Git SHA, explicit case IDs, target platform (`web`/`ios`/`android`/`desktop`), environment, and device/node target (passing `--app-path` / `--desktop-driver` options for Electron `_electron` or Appium Mac2/Windows desktop apps). Acceptance/queuing is **never** PASS.
 4. **Poll status & read centralized evidence**: Call `fabric_run_status` to track progress and retrieve the final per-case statuses, real `expect(...)` assertion records, error details, centralized COS/Nexus artifact URLs (screenshots, Playwright traces, `_runner_result.json`), and the **MinoWorkbench report URL**.
@@ -37,20 +37,19 @@ The retained rerun query is recovery identity, not an endless polling instructio
 
 For multi-step QA, announce the real task board before business actions and pass original `agent_task_id`. Use `intent="execute_only"` and actual preparation/verification/report stages, not analysis. With a real session ID and already installed hooks, use the execute-only profile; installation itself still requires confirmation.
 
-## Dispatch → summary → changes → evidence (Legacy Scout `case_run` & shared workflow controls)
+## Dispatch → status → evidence → writeback (Shared workflow controls)
 
 Testing admission does not require an external destination or all-case data readiness. Before external writeback, verify the destination with the official skill and preserve original source constraints. Missing output identity is a delivery gap, not permission to rewrite the source or a reason to block otherwise independent testing. Existing equivalent-output metadata is retained as history; see [native output identity](references/guide-equivalent-sheet-output.md).
 
-For tail-first requests, complete the first pending case's authoring/preparation → formal verdict → durable writeback before preparing the next batch, unless its own evidenced prerequisite blocks it. Keep one original debug workspace/session; workspace copies and repeated initialization are not progress. Two identical no-progress recovery reads mean deliver the concrete missing binding/evidence, not repeat planning. Unexecuted, fixture-blocked, automation-error and product-failed remain distinct; only sealed formal business assertions justify PASS/FAIL colors.
+For tail-first requests, complete the first pending case's authoring/preparation → formal `fabric_run` verdict → durable writeback before preparing the next batch, unless its own evidenced prerequisite blocks it. Two identical no-progress recovery reads mean deliver the concrete missing binding/evidence, not repeat planning. Unexecuted, fixture-blocked, automation-error and product-failed remain distinct; only sealed formal business assertions justify PASS/FAIL colors.
 
-1. Validate only missing/current execution prerequisites from returned bindings. Read [ownership/admission](references/guide-ownership-and-prerequisites.md) when a prerequisite is missing; [dispatch](references/guide-dispatch-and-follow-up.md) for dispatch fields. Don't scan unrelated repositories or reread known facts.
-2. Call `case_run` once with the frozen revision, original workflow, explicit targets/IDs and original client_request_id. Lost ACK: recover the original request/task before any bounded idempotent retry. Acceptance is not PASS.
-3. When supported by the deployed schema, read `task_snapshot(view="summary")`; retain task_id and version. Use `task_wait(after_version=version,timeout_sec=30)` while execution_pending. No change: keep the checkpoint, do not reread workflow/source/catalog/events. This is bounded waiting, not a server-driven wakeup.
-4. On a meaningful change, read only needed `task_snapshot(view="page",status=<needed status>,limit=20,offset=...)`. Continue next_offset only when that result set is needed. `projection_omitted` points to original session evidence, never a complete verdict.
-5. Fetch `session_record`, then cursor-based `session_events` for assertions/attribution when necessary. Screenshots/artifacts are conditional on visual requirements or insufficient structured evidence, not required for every passed case. Read [original result/recovery](references/guide-read-original-results.md) only for classification, failure, cancellation, isolation, or unavailable evidence.
-6. Per-case evidence stays in Workbench; visible chat carries required immediate formal receipts, deduplicated by receipt_id, plus batch summaries, actionable problems and report links. A testing_plan board does not replace required receipts. Follow [reporting](references/guide-visible-reporting.md) at closeout. Incomplete scope/targets/unknown writes → final=false; only testing_closed=true permits final=true. Only all_verified=true proves full formal PASS.
+1. Validate only missing/current execution prerequisites (`fabric_devices`, `mino-runner check --json`, fixed 40-char Git SHA, accounts/env in Nexus). Read [ownership/admission](references/guide-ownership-and-prerequisites.md) when a prerequisite is missing. Don't scan unrelated repositories or reread known facts.
+2. Call `fabric_runs_list` first if resuming or recovering a lost ACK; never blindly duplicate an in-flight run. Call `fabric_run` once with the frozen 40-char SHA, explicit case IDs, platform, environment, target device, and stable `client_request_id`. Acceptance is not PASS.
+3. Poll `fabric_run_status(run_id=...)` with bounded intervals while running; no change does not justify re-reading workflow/source/catalog.
+4. Inspect per-case statuses, real `expect(...)` assertion records, error details, and centralized COS/Nexus artifact URLs (screenshots, Playwright traces, `_runner_result.json`) directly from `fabric_run_status`.
+5. Keep bulky artifacts in Workbench/COS; visible chat carries batch summaries, per-case receipts (assertions/failures/artifact links), actionable problems, and the Workbench report URL. Follow [reporting](references/guide-visible-reporting.md) at closeout. Incomplete scope/targets/unknown writes → `final=false`; only `testing_closed=true` permits `final=true`.
 
-When progressive MCP is exposed by the deployed schema, search names for the current action, fetch one selected schema and cache its hash, then `tool_invoke`; do not request the entire catalog. All original task, permission, source and evidence guards still apply.
+When progressive MCP is exposed by the deployed schema, search names for the current action (`tool_search(query="fabric")`, etc.), fetch one selected schema and cache its hash, then `tool_invoke`; do not request the entire catalog. All original task, permission, source and evidence guards still apply.
 
 ## Load the exception, not everything
 

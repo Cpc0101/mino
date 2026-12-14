@@ -15,6 +15,7 @@ AUTO_BIND_WRITE_TOOLS = frozenset({
     "mcp__mino__agent_task_start",
     "mcp__mino__agent_workflow_init",
     "mcp__mino__agent_workflow_start",
+    "mcp__mino__fabric_run",
     "mcp__mino__case_run",
 })
 
@@ -101,9 +102,12 @@ def auto_target(session_id: str, marker: dict, ledger: dict, payload: dict, now:
         wf_id = str(ids[0]).strip() if ids else ""
     else:
         wf_id = _extract_workflow_id(response, args)
-        if not wf_id or (args.get("workflow_id") and args["workflow_id"] != wf_id):
-            return None
         task_id = str(args.get("agent_task_id") or marker.get("agent_task_id") or ledger.get("agent_task_id") or "").strip()
+        if not wf_id:
+            if tool_name != "mcp__mino__fabric_run" or not task_id:
+                return None
+        elif args.get("workflow_id") and args["workflow_id"] != wf_id:
+            return None
         profile = next((p for p in (marker.get("profile"), ledger.get("suspended_profile"))
                         if p in {"testing", "execute-only"}), "testing")
 
