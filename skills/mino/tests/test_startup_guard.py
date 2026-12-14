@@ -63,13 +63,11 @@ class StartupGuardTests(unittest.TestCase):
                 self.assertEqual(self.stop()['decision'], 'block')
 
     def test_no_activation_by_read_only_or_failed_or_foreign_response(self):
-        # Read-only, failed, foreign-id, and unattached Tier 1 debug responses never activate a session.
         self.post('agent_task_get', {'task_id': 'current-task'}, self.view())
         self.post('agent_task_start', {'task_id': 'current-task'}, self.view(), fail=True)
         self.post('agent_task_start', {'task_id': 'other'}, self.view())
         self.post('debug_case_execute', {'session_id': 'tier1-dbg'}, {'ok': True, 'session_id': 'tier1-dbg'})
         self.assertFalse((self.base / 'mino-test-sessions' / self.key).exists())
-        # Explicit valid agent_task_start auto-binds a task-scoped guard without manual shell activation.
         self.post('agent_task_start', {'task_id': 'current-task'}, self.view())
         marker = json.loads((self.base / 'mino-test-sessions' / self.key).read_text())
         self.assertEqual(marker['scope'], 'task')
@@ -98,7 +96,6 @@ class StartupGuardTests(unittest.TestCase):
         self.assertTrue(self.ledger()['startup_pending'])
         self.post('agent_workflow_start', {'workflow_id': 'wf-current', 'agent_task_id': 'current-task'}, flow)
         self.assertFalse(self.ledger()['startup_pending'])
-        # Startup hands over to the existing unfinished-workflow Stop gate, not an unrestricted final.
         self.assertEqual(self.stop()['decision'], 'block')
 
     def test_formal_dispatch_protocol_hands_over_without_fake_workflow_query(self):

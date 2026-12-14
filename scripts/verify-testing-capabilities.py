@@ -1,4 +1,3 @@
-"""Run the seven-capability isolated verification suite without installing or deploying."""
 from __future__ import annotations
 import argparse
 from datetime import datetime, timezone

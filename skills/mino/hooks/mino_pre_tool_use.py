@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Reject Scout UI bypass and local Nexus discovery in explicit test sessions."""
 from __future__ import annotations
 
 import hashlib
@@ -120,7 +119,6 @@ RESOURCE_RECOVERY_TARGET = {
 
 
 def bound_recovery(payload: dict, ledger: dict) -> bool:
-    """Admit recovery controls without admitting business execution or verdict writes."""
     args = payload.get("tool_input")
     if not isinstance(args, dict):
         return False
@@ -183,13 +181,11 @@ def main() -> int:
         return 0
     session_id = payload.get("session_id")
     if not _marker_exists(session_id):
-        # Fast-path exit: non-QA or inactive sessions pay zero import/lock overhead.
         return 0
     try:
         import mino_events as events
         cont = _load_continuation()
     except (ImportError, OSError, SyntaxError):
-        # An interrupted runtime upgrade must not let an unrecorded dispatch through.
         tool = payload.get("tool_name")
         if tool == "mcp__mino__tool_invoke" and isinstance(payload.get("tool_input"), dict):
             tool = "mcp__mino__" + str(payload["tool_input"].get("name", "")).replace(".", "_")
@@ -328,7 +324,6 @@ def evaluate(payload: dict) -> dict:
         elif not reporting:
             watchdog = continuation.agent_watchdog_note(ledger)
             if watchdog and time.time() - ledger.get("last_watchdog_notice_at", 0) >= 60:
-                # Dispatch intent may have updated the ledger since the preflight read.
                 ledger = continuation.read_ledger(payload["session_id"])
                 ledger["last_watchdog_notice_at"] = time.time()
                 continuation.write_ledger(payload["session_id"], ledger)

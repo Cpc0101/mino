@@ -1,4 +1,3 @@
-"""MCP backoff rules. Only explicitly identified transport pools share a deadline."""
 from __future__ import annotations
 
 import math
@@ -60,7 +59,6 @@ class RateUpdate(NamedTuple):
 
 
 def update_limits(ledger: dict, tool: str, response: Any, now: float) -> RateUpdate:
-    """Update the local ledger; share only an explicit Nexus pool or auth deadline."""
     limits = rate_buckets(ledger)
     limited = rate_limit_response(response)
     scope = rate_scope(tool)

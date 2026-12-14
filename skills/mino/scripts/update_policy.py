@@ -1,4 +1,3 @@
-"""Per-user, explicitly enabled maintenance scope; never grants first installs."""
 from __future__ import annotations
 
 import json

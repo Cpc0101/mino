@@ -1,4 +1,3 @@
-"""Continuation, stop and checkpoint policy for a previously validated binding."""
 from __future__ import annotations
 
 import hashlib
@@ -158,7 +157,6 @@ def checkpoint_facts(ledger: dict, note: str) -> dict:
 
 
 def checkpoint_acknowledged(message: Any, checkpoint: dict) -> bool:
-    """Accept an identity-bound visible receipt, never a future-tense promise."""
     if not isinstance(message, str) or len(message) > MAX_CHECKPOINT_MESSAGE_CHARS:
         return False
     candidates = [message, *re.findall(r"```(?:json)?\s*\n(.*?)\n```", message, re.S)]
@@ -217,7 +215,6 @@ def checkpoint_reply(ledger: dict, note: str, message: Any, now: float) -> dict:
 
 
 def stop_decision(ledger: dict, marker: dict, now: float) -> tuple[bool, str]:
-    """Return (allow_stop, note); a nonempty note requests a non-final checkpoint."""
     if ledger.get("rate_limit", {}).get("blocked"):
         return True, "Mino sustained MCP cooldown; deliver a non-final blocked receipt with retry_after and original IDs. Do not replay writes."
     if ledger.get('startup_pending'):

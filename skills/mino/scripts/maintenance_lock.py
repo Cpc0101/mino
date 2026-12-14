@@ -1,4 +1,3 @@
-"""Small cross-process lock for local Mino maintenance transactions."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -23,7 +22,6 @@ def _thread_lock(path: Path) -> threading.Lock:
 
 @contextmanager
 def file_lock(path: Path, timeout: float = 30.0) -> Iterator[None]:
-    """Serialize threads and processes; reject symlink/non-regular lock paths."""
     path = Path(path).absolute()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     thread_lock = _thread_lock(path)

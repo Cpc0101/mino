@@ -1,4 +1,3 @@
-"""Project a bound session into a bounded recovery view without reading client files."""
 from __future__ import annotations
 
 import json
@@ -180,7 +179,6 @@ def recovery_prompt(session_id: str, context: dict) -> str:
         parts.append("recovery_actions=" + json.dumps(actions[:2], ensure_ascii=False)[:600])
     schemas = context.get("schema_cache", {})
     if schemas:
-        # Full schemas stay on disk; only exact names and hashes enter model context.
         hashes = {}
         for name, row in schemas.items():
             candidate = {**hashes, name: row["schema_hash"]}

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""只读检查 Mino Skill 与本机 mino-scout 是否有更新。"""
 from __future__ import annotations
 
 import argparse
@@ -54,7 +53,6 @@ def _read_version(path: Path) -> str:
 
 
 def _ssl_context() -> ssl.SSLContext:
-    """优先使用 certifi，兼容 macOS Python 未配置系统根证书的环境。"""
     try:
         import certifi
 
@@ -70,7 +68,6 @@ def _fetch_text(url: str, timeout: float) -> str:
         with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
             return response.read().decode("utf-8").strip()
     except (OSError, ValueError) as urllib_error:
-        # 部分 Python 发行版没有可用根证书；curl 会使用系统证书链。
         curl = shutil.which("curl")
         if not curl:
             raise
@@ -106,7 +103,6 @@ def _fetch_json(url: str, timeout: float) -> dict[str, Any]:
 
 
 def _github_content_version(payload: dict[str, Any]) -> str:
-    """从 GitHub Contents API 的 base64 响应中读取 VERSION。"""
     if str(payload.get("encoding") or "").lower() != "base64":
         raise ValueError("GitHub Contents API 未返回 base64 内容")
     content = str(payload.get("content") or "").replace("\n", "").replace("\r", "").strip()
@@ -123,7 +119,6 @@ def _github_content_version(payload: dict[str, Any]) -> str:
 
 
 def _fetch_latest_skill_version(timeout: float) -> tuple[str, str]:
-    """优先用 GitHub API 避开 raw CDN 缓存，失败后再回退 raw。"""
     override = os.environ.get("MINO_SKILL_VERSION_URL", "").strip()
     if override:
         version = _fetch_text(override, timeout).lstrip("vV")
@@ -289,7 +284,6 @@ def _check_scout(timeout: float) -> tuple[dict[str, Any], list[str]]:
                 data.update(state='unknown', update_available=False, version_relation='unknown',
                             reason='version_comparison_unknown')
             elif current > latest:
-                # Older Scout binaries reported every changed layer as an upgrade.
                 data.update(state='current', update_available=False, version_relation='local_ahead',
                             downgrade_available=True, reason='remote_release_older_than_installed',
                             mode='local_ahead', bytes=0, layers=[])
@@ -430,7 +424,6 @@ def _build_consent_actions(
     routing_policy: dict[str, Any],
     codex_guard: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """生成需要用户逐项确认的安装/更新动作，不在检查阶段执行任何写入。"""
     actions: list[dict[str, Any]] = []
     for row in skills:
         if row.get("state") != "update_available":
@@ -610,7 +603,6 @@ def _assemble_checks(latest, latest_source, latest_error, scout, scout_needs_upd
 
 
 def readiness_checks(timeout: float) -> dict:
-    """Check local execution dependencies without contacting release servers."""
     executable = shutil.which("mino-scout")
     version = _scout_status_version(timeout) if executable else ""
     scout_state = "available" if version else "unknown" if executable else "not_installed"
@@ -727,7 +719,6 @@ def get_checks(timeout: float, session_id: str | None = None, refresh: bool = Fa
     path = state.session_checks_path(session_id, base)
     previous = preflight(state.read_json(path))
 
-    # Hook transactions must never wait for a network request or a Scout subprocess.
     out = run_checks(timeout)
     with state.session_transaction(session_id, base):
         checks = state.read_json(path)

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Offline session-discovery receipts and preflight-cache smoke."""
 import contextlib
 import io
 import json

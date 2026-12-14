@@ -1,4 +1,3 @@
-"""In-memory session binding. None ignores an event; a change with no marker detaches."""
 from __future__ import annotations
 
 from typing import Any, NamedTuple
@@ -79,7 +78,6 @@ def _workflow_ids(view: dict) -> list:
 
 
 def auto_target(session_id: str, marker: dict, ledger: dict, payload: dict, now: float) -> dict | None:
-    """Only successful formal writes may establish a binding."""
     tool_name = str(payload.get("tool_name") or "")
     args = payload.get("tool_input")
     if tool_name not in AUTO_BIND_WRITE_TOOLS or not isinstance(args, dict):
@@ -126,7 +124,6 @@ def auto_target(session_id: str, marker: dict, ledger: dict, payload: dict, now:
 
 
 def bind_target(target: dict, ledger: dict) -> BindingChange:
-    """The caller selects the ledger for the verified target before applying any changes."""
     updated = dict(ledger, session_id=target["session_id"], awaiting_classification=False,
                    suspended_profile=target["profile"], startup_pending=False,
                    workflow_id=target.get("workflow_id", ""))
@@ -136,7 +133,6 @@ def bind_target(target: dict, ledger: dict) -> BindingChange:
 
 
 def observe_startup(marker: dict, ledger: dict, payload: dict) -> BindingChange | None:
-    """Consume lifecycle receipts for an already armed turn."""
     if ledger.get('awaiting_classification') or not ledger.get('startup_pending'):
         return None
     ledger = ledger.copy()
@@ -193,7 +189,6 @@ def observe_startup(marker: dict, ledger: dict, payload: dict) -> BindingChange 
         receipt = protocol.get('progress_receipt') or {}
         if protocol.get('startup_ready') and receipt.get('workflow_id') in ids:
             ledger['startup_progress'] = True
-    # A query can verify the already explicitly bound workflow, never arm/promote a turn.
     if marker.get('workflow_id') and args.get('workflow_id') == marker['workflow_id']:
         flow = find_execution_view(response) or find_continuation(response)
         if flow and flow.get('workflow_id') == marker['workflow_id']:
@@ -216,7 +211,6 @@ def observe_startup(marker: dict, ledger: dict, payload: dict) -> BindingChange 
 
 
 def reconfigure(marker: dict, ledger: dict, query: dict, response: Any) -> BindingChange | None:
-    """Only a committed same-task revision can switch an execute-only binding."""
     expected = query.get("expected_revision")
     task_id = marker.get("agent_task_id") or ledger.get("agent_task_id")
     plan = query.get("activity_plan")

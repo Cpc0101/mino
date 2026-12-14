@@ -393,7 +393,6 @@ class AgentContextTests(unittest.TestCase):
         guard.set_session(self.hooks, "fixture", False)
         guard.set_session(self.hooks, "fixture", True, "testing", "recovery-workflow", args["agent_task_id"])
         self.assertNotEqual(self.pre("mcp__mino__case_run", args).get("permissionDecision"), "deny")
-        # No PostToolUse for the original write. Only read-only lookups follow.
         query = {"request_id": request}
         def action():
             view = guard._STATE.compact_agent_context("fixture", self.base)

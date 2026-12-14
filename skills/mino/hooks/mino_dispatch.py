@@ -1,4 +1,3 @@
-"""In-memory dispatch transitions. The caller holds the session lock and owns persistence."""
 from __future__ import annotations
 
 import hashlib
@@ -18,7 +17,6 @@ def valid_dispatch_id(value: Any) -> bool:
 
 
 def formal_selection(args: dict) -> list[str]:
-    """Hash a bounded, explicit selection; wildcard or ambiguous scope stays fenced."""
     targets = args.get("script_targets")
     if not targets and args.get("case_ids"):
         targets = [{"requirement_id": "", "case_ids": args["case_ids"]}]
@@ -38,7 +36,6 @@ def formal_selection(args: dict) -> list[str]:
         for case in cases:
             if not isinstance(case, str) or not SCRIPT_ID.fullmatch(case.strip()):
                 return []
-            # Keep both dimensions: top-level case_ids may have no requirement.
             digest = hashlib.sha256(case.strip().encode()).hexdigest()
             scope = hashlib.sha256(requirement.strip().encode()).hexdigest() if requirement.strip() else "*"
             selection.add(digest + ":" + scope)
@@ -46,7 +43,6 @@ def formal_selection(args: dict) -> list[str]:
 
 
 def selections_disjoint(prior, current):
-    # A pre-upgrade hash without a requirement is a wildcard for that case.
     original = {}
     for item in prior:
         case, _, scope = item.partition(":")
@@ -89,7 +85,6 @@ def observe_resource_wait(ledger: dict, receipt: dict) -> None:
 
 
 def agent_recovery_actions(ledger: dict) -> list[dict]:
-    """Build read-only recovery routes from original dispatch identities."""
     actions = []
     for row in ledger.get("agent_dispatches", []):
         if row.get("state") not in {"unknown", "accepted", "waiting"}:
@@ -118,7 +113,6 @@ def agent_recovery_actions(ledger: dict) -> list[dict]:
 
 
 def agent_unknown_write_note(ledger: dict, payload: dict) -> str:
-    """Fence only execution writes sharing the unresolved request's scope."""
     name, args = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(args, dict) or name not in {
             "mcp__mino__debug_case_execute", "mcp__mino__debug_case_reset", "mcp__mino__case_run"}:
@@ -143,7 +137,6 @@ def agent_unknown_write_note(ledger: dict, payload: dict) -> str:
     return ""
 
 
-
 def capacity_exhausted(rows: list[dict]) -> bool:
     return len(rows) >= MAX_DISPATCHES and not any(
         row.get("state") in {"terminal", "rejected"} for row in rows)
@@ -151,7 +144,6 @@ def capacity_exhausted(rows: list[dict]) -> bool:
 
 def reserve(ledger: dict, tool: str, identities: dict, workflow_id: str | None, now: float,
             *, before_send: bool) -> dict | None:
-    """Pre and post may arrive independently. Never evict unresolved identities."""
     request = identities.get("client_request_id")
     if tool not in DISPATCH_TOOLS or not valid_dispatch_id(request):
         return None
@@ -203,7 +195,7 @@ def _submission(ledger, name, identities, response, receipt, marker, now):
         row["receipt_mismatch"] = True
         return None
     if formal and row["state"] == "terminal":
-        return None  # A delayed create response cannot supersede a final snapshot.
+        return None
 
     ledger.setdefault("first_dispatch_at", now)
     if row["state"] in {"unknown", "rejected"}:
@@ -284,7 +276,6 @@ def _debug_progress(ledger, args, receipt, now):
 
 
 def observe(ledger: dict, marker: dict, payload: dict, now: float) -> dict | None:
-    """Correlate observations before exposing a task view to the wait tracker."""
     args = payload.get("tool_input")
     name = str(payload.get("tool_name") or "")
     if not isinstance(args, dict) or not name.startswith("mcp__mino__"):

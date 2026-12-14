@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Read and update the current OS user's local Mino Agent preferences."""
 from __future__ import annotations
 
 import argparse

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Read only explicit exec event streams; audit startup, not business verdicts."""
 from __future__ import annotations
 
 import argparse
@@ -35,7 +34,6 @@ QA for diagnostics/development and does not suppress Desktop progress messages.
 
 
 def documents(value):
-    """Decode MCP content blocks without treating nested success as outer success."""
     if isinstance(value, str):
         try:
             yield from documents(json.loads(value))

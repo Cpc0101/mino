@@ -1,5 +1,3 @@
-"""Desktop automation driver probing, session management, and screenshot capture."""
-
 import asyncio
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, is_dataclass
@@ -32,7 +30,6 @@ _NON_BUNDLE_EXTS = (".app", ".exe", ".msi", ".dmg", ".js", ".cjs", ".mjs", ".ts"
 
 
 def detect_desktop_os(platform_name: str | None = None) -> str:
-    """Map sys.platform to a normalized desktop OS identifier."""
     plat = sys.platform if platform_name is None else platform_name
     if plat == "darwin":
         return "macos"
@@ -89,7 +86,6 @@ def _detect_cua_version() -> str | None:
 
 
 def probe_desktop() -> dict:
-    """Inspect host OS, desktop drivers, screenshot tooling, and GUI availability."""
     host_os = detect_desktop_os()
     appium_available = bool(shutil.which("appium"))
     electron_available = bool(shutil.which("node") or shutil.which("playwright"))
@@ -121,7 +117,6 @@ def probe_desktop() -> dict:
 
 
 def is_macos_bundle_id(value: str | None) -> bool:
-    """Return True if value looks like a macOS reverse-DNS bundle identifier."""
     if not value:
         return False
     text = value.strip()
@@ -153,7 +148,6 @@ def _looks_like_macos_native_app(app_path: str | None) -> bool:
 
 
 def resolve_desktop_driver(requested: str, app_path: str | None, probe: dict | None = None) -> str:
-    """Resolve desktop driver from explicit selection or auto-detection."""
     choice = (requested or "auto").strip().lower()
     if choice not in DESKTOP_DRIVERS:
         raise ValueError(f"Unsupported desktop driver: {requested!r} (expected one of {', '.join(DESKTOP_DRIVERS)})")
@@ -191,7 +185,6 @@ def resolve_desktop_driver(requested: str, app_path: str | None, probe: dict | N
             raise RuntimeError("Desktop driver 'windows' requires Appium (not found on PATH and APPIUM_URL is unset)")
         return "windows"
 
-    # choice == "auto": prefer Cua on macOS/Windows when installed (unless explicitly targeting an Electron binary)
     looks_electron = bool(app_path) and (
         "electron" in Path(app_path.strip().rstrip("/")).name.lower()
         or "/node_modules/" in app_path.lower()
@@ -211,7 +204,6 @@ def desktop_env(
     driver: str,
     device_sn: str | None = None,
 ) -> dict[str, str]:
-    """Build normalized desktop environment variables for Playwright/Appium child processes."""
     env = {
         "MINO_PLATFORM": "desktop",
         "MINO_DESKTOP_OS": detect_desktop_os(),
@@ -299,7 +291,6 @@ def _serialize_tool_result(result) -> dict:
 
 @contextmanager
 def _cua_bridge_session(base_env: dict[str, str]):
-    """Start a local authenticated HTTP JSON bridge wrapping cua_driver.CuaDriver."""
     try:
         sdk = importlib.import_module("cua_driver")
     except ImportError as exc:
@@ -429,7 +420,6 @@ def desktop_session(
     device_sn: str | None = None,
     control: RunControl | None = None,
 ):
-    """Manage a desktop automation session (cua bridge, zero-overhead electron/none, or isolated Appium)."""
     resolved = resolve_desktop_driver(driver, app_path or bundle_id)
     base_env = desktop_env(app_path, bundle_id, resolved, device_sn=device_sn)
     if resolved in ("electron", "none"):
@@ -505,7 +495,6 @@ def desktop_session(
 
 
 def capture_desktop_screenshot(dest: Path) -> Path | None:
-    """Capture a best-effort native OS desktop screenshot to dest (5s timeout)."""
     target = Path(dest)
     host_os = detect_desktop_os()
     cmd: list[str] | None = None

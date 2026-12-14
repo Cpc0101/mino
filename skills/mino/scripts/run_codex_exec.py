@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Run one opt-in Codex exec with startup guidance and a fail-closed receipt."""
 from __future__ import annotations
 
 import argparse
@@ -67,7 +66,6 @@ def main(argv=None):
     audit = StartupAudit(args.task_id, args.workflow_id)
     exit_code = None
     failure = ''
-    # Reserve both evidence files before starting the child; no automatic retries.
     with ExitStack() as stack:
         try:
             events = stack.enter_context(exclusive(args.events))
@@ -84,7 +82,6 @@ def main(argv=None):
                          + ' If an active Mino QA guard returns a startup preference snapshot, use that snapshot.\n'
                          + '[Original human request]\n' + prompt)
             source.seek(0)
-            # A seekable stdin avoids write/read pipe deadlocks on large prompts or early child exits.
             with subprocess.Popen(command, cwd=cwd, stdin=source, stdout=subprocess.PIPE,
                                   text=True, encoding='utf-8') as process:
                 try:

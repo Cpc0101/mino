@@ -1,4 +1,3 @@
-"""Anonymous per-turn timing. Idle and bound sessions share the same schema."""
 from __future__ import annotations
 
 from pathlib import Path

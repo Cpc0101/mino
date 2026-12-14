@@ -1,4 +1,3 @@
-"""Common session lifecycle. Client adapters own wire formats; handlers return data."""
 from __future__ import annotations
 
 import json
@@ -21,14 +20,12 @@ def emit(result: dict) -> int:
 
 
 def stale_callback(event: str, payload: dict, current_turn: str) -> bool:
-    """A completion may arrive after the next prompt; it cannot start a turn."""
     incoming = payload.get("turn_id")
     return (event in {"PostToolUse", "Stop", "Response"} and bool(current_turn)
             and isinstance(incoming, str) and bool(incoming) and incoming != current_turn)
 
 
 def _idle(event: str, payload: dict, key: str) -> bool:
-    """Keep unbound callbacks out of the continuation engine and session lock."""
     root = Path(__file__).resolve().parent
     if event == "PostToolUse":
         name = str(payload.get("tool_name") or "")
@@ -48,7 +45,6 @@ def _idle(event: str, payload: dict, key: str) -> bool:
 
 
 def run(event: str, handler) -> int:
-    """Codex non-dispatch callbacks. PreToolUse retains its fail-closed bootstrap."""
     stage = "parse_stdin"
     try:
         payload = json.load(sys.stdin)
@@ -90,7 +86,6 @@ def prompt(payload: dict, session_id: str, state) -> dict:
     ledger = state.read_ledger(session_id)
     marker = state.read_json(state.marker_path(session_id))
     if not marker and (not ledger.get("required") or ledger.get("awaiting_classification")):
-        # Idle or already-detached session: stay silent so non-QA turns pay zero prompt tax.
         return {}
     state.deactivate(session_id)
     ledger.update(

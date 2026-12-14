@@ -1,10 +1,8 @@
-# 系统杂文件。
 .DS_Store
 ._*
 Thumbs.db
 Desktop.ini
 
-# 本机编辑器、工具设置与临时文件。
 .idea/
 .vscode/
 .claude/
@@ -14,7 +12,6 @@ Desktop.ini
 *.swo
 *~
 
-# 本地环境配置；示例配置保留在版本控制中。
 .env
 .env.*
 !.env.example
@@ -27,7 +24,6 @@ Desktop.ini
 .venv/
 venv/
 
-# Python 缓存、日志与本地打包产物。
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -40,12 +36,9 @@ runner/mino_runner.egg-info/
 runner/build/
 runner/dist/
 
-# 本地生成的宣传图与素材，不入库。
 /promo/
 
-# Codex hook 运行时状态，不入库。
 /skills/mino/hooks/mino-test-runs/
 /skills/mino/hooks/mino-test-sessions/
 
-# 本地测试与审计文档，不随仓库分发。
 docs/

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Verify the installed hook against a freshly admitted in-process Nexus run."""
 import argparse
 import os
 from pathlib import Path

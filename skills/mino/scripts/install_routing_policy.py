@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""检查、安装或移除 AGENTS.md 中的 Mino 持久路由策略块。"""
 from __future__ import annotations
 
 import argparse
@@ -19,13 +18,12 @@ TEMPLATE_PATH = SKILL_DIR / "assets" / "mino-routing.md"
 
 
 def default_target() -> Path:
-    """优先遵循 CODEX_HOME，未设置时使用标准 Codex 目录。"""
     codex_home = os.environ.get("CODEX_HOME", "").strip() or "~/.codex"
     return Path(codex_home).expanduser() / "AGENTS.md"
 
 
 class PolicyConflict(RuntimeError):
-    """目标文件中的托管标记无法安全解析。"""
+    pass
 
 
 def _template_block() -> str:
@@ -103,7 +101,6 @@ def _status(path: Path) -> dict[str, Any]:
 
 
 def inspect_policy(path: str | Path | None = None) -> dict[str, Any]:
-    """返回托管块状态，不创建或修改目标文件。"""
     target = default_target() if path is None else Path(path).expanduser()
     return _status(target)
 

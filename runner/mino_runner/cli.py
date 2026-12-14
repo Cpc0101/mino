@@ -1,5 +1,3 @@
-"""Command line and versioned result contract."""
-
 import argparse
 import json
 import math

@@ -1,4 +1,3 @@
-"""Current-request routing smoke using synthetic hook sessions in a temporary install."""
 import hashlib
 import json
 from pathlib import Path

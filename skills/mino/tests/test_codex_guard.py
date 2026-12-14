@@ -55,7 +55,6 @@ class CodexGuardTests(unittest.TestCase):
         return envelope
 
     def mcp_response(self, envelope: dict) -> dict:
-        # Mirrors Mino MCP's nested content[].text JSON shape.
         return {"content": [{"type": "text", "text": json.dumps({"summary": {"continuation": envelope}})}]}
 
     def post(self, envelope: dict, session: str = "fixture-qa") -> subprocess.CompletedProcess:
@@ -204,7 +203,6 @@ class CodexGuardTests(unittest.TestCase):
     def test_fresh_prompt_exposes_real_session_without_activating(self) -> None:
         guard._apply(self.hooks)
         result = self.prompt("Run the manual cases", session="real-client-session")
-        # Idle turns stay completely silent (zero prompt injection tax).
         self.assertEqual(result.stdout, "")
         self.assertEqual(self.stop(session="real-client-session").stdout, "")
         self.assertFalse((self.hooks.parent / "hooks" / "mino-test-sessions").exists())

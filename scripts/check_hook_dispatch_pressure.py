@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Measure local, concurrent pre-dispatch hooks. No MCP write or device call."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math

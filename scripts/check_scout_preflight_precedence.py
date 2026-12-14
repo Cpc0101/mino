@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Offline defense against downgrade suggestions from an older Scout binary."""
 from pathlib import Path
 import json
 import sys

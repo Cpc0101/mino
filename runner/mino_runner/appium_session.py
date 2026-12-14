@@ -1,5 +1,3 @@
-"""Manage one W3C session, optionally owning its local Appium server."""
-
 from contextlib import ExitStack, contextmanager
 from http.client import HTTPException
 import ipaddress
@@ -20,7 +18,6 @@ _MAC_RE = re.compile(r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
 
 
 def normalize_device_sn(device_sn):
-    """Strip a Fabric '<node_id>:' prefix while preserving raw UDIDs and host:port ADB serials."""
     if not device_sn:
         return None
     value = str(device_sn).strip()
@@ -49,7 +46,6 @@ def normalize_device_sn(device_sn):
 
 
 def mobile_device_env(platform, device_sn):
-    """Build normalized device environment variables for Playwright/Appium child processes."""
     udid = normalize_device_sn(device_sn)
     if not udid:
         return {}

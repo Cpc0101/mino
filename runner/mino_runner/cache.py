@@ -1,5 +1,3 @@
-"""Shared immutable inputs and a disposable checkout for each invocation."""
-
 import hashlib
 import os
 from pathlib import Path
@@ -27,8 +25,6 @@ class DeadlineExceeded(Exception):
 
 
 def stop_group(proc):
-    # The leader may exit before a worker that ignores TERM.
-    # On macOS, killpg on a zombie/exited group or before setsid completes can raise PermissionError (EPERM).
     try:
         os.killpg(proc.pid, signal.SIGTERM)
         end = time.monotonic() + 0.5
@@ -144,7 +140,6 @@ def prune_dep_caches(cache_dir, keep_key, max_entries=None):
         except ValueError:
             max_entries = 8
     root = cache_dir / "deps"
-    # Serialize scans so concurrent pruners don't each evict the same excess count.
     with (root / ".prune.lock").open("a") as guard:
         try:
             fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -176,7 +171,6 @@ def link_dependencies(cache, project, digest, control):
     target = root / digest
     modules = target / "node_modules"
     while True:
-        # Hold a shared lock through execution. Other runs may use the same install.
         with locked(root, digest, control, shared=True):
             if modules.is_dir():
                 link = project / "node_modules"
@@ -190,7 +184,6 @@ def link_dependencies(cache, project, digest, control):
                 yield modules
                 return
 
-        # Recheck after taking the writer lock, then reacquire a reader lock above.
         with locked(root, digest, control):
             if modules.is_dir():
                 continue
@@ -200,6 +193,5 @@ def link_dependencies(cache, project, digest, control):
                     shutil.copyfile(project / name, stage / name)
                 control.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
                             cwd=stage)
-                # npm may omit this directory for a dependency-free project.
                 (stage / "node_modules").mkdir(exist_ok=True)
                 stage.rename(target)

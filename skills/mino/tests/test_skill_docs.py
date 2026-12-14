@@ -15,13 +15,11 @@ import install_skills
 
 
 def prose(text: str) -> str:
-    """Exclude code examples from Markdown link checks."""
     text = re.sub(r"^```[^\n]*\n.*?^```[^\n]*$", "", text, flags=re.M | re.S)
     return re.sub(r"`[^`\n]+`", "", text)
 
 
 def is_bundled_upstream(path: Path) -> bool:
-    """Vendored source references stay byte-identical to their pinned upstream."""
     return "upstream" in path.relative_to(SKILLS).parts
 
 

@@ -1,7 +1,3 @@
-"""Workflow transitions for a validated binding; no I/O or implicit clock.
-
-The caller owns the working ledger. Updates never modify an incoming receipt.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -36,7 +32,6 @@ def observe_business_progress(ledger: dict, progress: dict | None, now: float) -
 
 
 def apply_task_view(ledger: dict, view: dict, now: float, *, waited: bool = False) -> bool:
-    """Ignore unrelated tasks, and never reopen a terminal attempt on a stale poll."""
     original = ledger.get("waiting_task_id")
     admitted = [row for row in ledger.get("agent_dispatches", [])
             if row.get("tool") == "mcp__mino__case_run" and row.get("workflow_id") == ledger.get("workflow_id")
@@ -124,7 +119,6 @@ def _execution_snapshot(ledger: dict, view: dict) -> tuple[dict, dict]:
     combined = {**execution_state, **view, **action}
     for field in ("unresolved_writes", "unknown_writes", "active_attempts"):
         if field in combined and not execution_state.get("complete", False):
-            # Partial previews cannot discard an identity omitted by pagination.
             previous = ledger.get(field, [])
             values = combined[field]
             if isinstance(previous, list) and isinstance(values, list):
@@ -136,7 +130,6 @@ def _execution_snapshot(ledger: dict, view: dict) -> tuple[dict, dict]:
 
 def _execution_identity(ledger: dict, query: dict, action: dict, combined: dict,
                         same_workflow: bool) -> tuple[str, str]:
-    """A new rerun cannot inherit an old execution's request or task ID."""
     prior_rerun = ledger.get("rerun_recovery_context", {})
     previous_query = prior_rerun.get("execution_query") or ledger.get("execution_query", {})
     same_rerun = (same_workflow and bool(query.get("rerun_request_id"))
@@ -167,7 +160,6 @@ def _execution_query(query: dict) -> dict:
 
 
 def execution_envelope(ledger: dict, query: dict, view: dict) -> dict:
-    """Project the execution preview onto the same transition used by continuation receipts."""
     action = view["next_action"]
     execution_state, combined = _execution_snapshot(ledger, view)
     safety = {k: combined.get(k, ledger.get(k)) for k in ("unresolved_writes", "unknown_writes", "external_blocked")}
@@ -213,7 +205,6 @@ def execution_envelope(ledger: dict, query: dict, view: dict) -> dict:
                             if recovery or waiting and ledger.get("waiting_task_id") == action.get("task_id") else "")}
     envelope.update({k: combined[k] for k in ("unresolved_writes", "unknown_writes", "active_attempts") if k in combined})
     if "rerun_request_id" in args:
-        # Recovery identity survives a server-directed change of active query.
         envelope["rerun_recovery_context"] = {"workflow_id": view["workflow_id"], "execution_query": args,
                                              "task_id": task_id, "client_request_id": client_request_id}
     envelope["business_progress"] = view.get("business_progress")
@@ -221,7 +212,6 @@ def execution_envelope(ledger: dict, query: dict, view: dict) -> dict:
 
 
 def continuation_envelope(ledger: dict, profile: str, envelope: dict) -> dict | None:
-    """A generic success cannot replace a more precise execute-only checkpoint."""
     if ledger.get("workflow_id") != envelope["workflow_id"]:
         return dict(envelope, execution_checkpoint=False, execution_query={})
     if profile != "execute-only":
@@ -232,11 +222,8 @@ def continuation_envelope(ledger: dict, profile: str, envelope: dict) -> dict | 
 
 
 def apply_envelope(ledger: dict, session_id: str, envelope: dict, now: float) -> None:
-    """The caller has verified the workflow ID and the current turn binding."""
     token = envelope["state_token"]
     progressed = not ledger or ledger.get("state_token") != token
-    # Some servers retain the source token while a dependency is resolved.
-    # A bound authoritative unblock invalidates the old handoff, not write receipts.
     resumed = (envelope.get("required") is True
                and any(ledger.get(key) for key in ("blocked", "paused", "external_blocked"))
                and not any(envelope.get(key) for key in
@@ -253,7 +240,6 @@ def apply_envelope(ledger: dict, session_id: str, envelope: dict, now: float) ->
     ledger["session_id"] = session_id
     ledger["updated_at"] = now
     ledger["continuations"] = int(ledger.get("continuations") or 0)
-    # Identical reads do not reset stagnation; an authoritative unblock does.
     if progressed or resumed:
         ledger["stagnant_continuations"] = 0
         ledger.pop("stop_checkpoint", None)

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Off-target Scout executor reproduction; never touches an existing Scout session."""
 import argparse
 import json
 import importlib.metadata
@@ -44,7 +43,6 @@ def main():
             'raw_keys': sorted(raw), 'truncation_flag': any('trunc' in k for k in raw),
             'parsed_field': 'parsed' in raw}
         page = hub.current_page(sn, run_id=run)
-        # Synthetic cookie belongs only to this disposable context, with no navigation.
         page.context.add_cookies([{'name': 'fixture_identity', 'value': 'synthetic',
                                  'domain': 'fixture.example.test', 'path': '/'}])
         assert len(page.context.cookies()) == 1
@@ -79,8 +77,6 @@ def main():
             'cookie_count_after_close_launch': fresh, 'credential_injection': False}
     finally:
         hub.close_run(sn, run, shutdown_browser=True)
-    # Test the deployed import-loader primitive with captured bytes; worker-level
-    # namespace rebinding is separately tested by the debug worker reproduction.
     with tempfile.TemporaryDirectory(prefix='mino-flow-contract-') as tmp:
         root = Path(tmp)
         first = {'flows/__init__.py': b'', 'flows/probe.py': b'def old(): return 1\n'}

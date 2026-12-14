@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Translate native client callbacks to the shared turn-scoped guard engine."""
 from __future__ import annotations
 
 import argparse
@@ -153,8 +152,6 @@ def handle(client: str, raw: dict) -> dict:
             state.atomic_write(record_path, record)
             return {}
         if event == 'PreToolUse':
-            # Only beforeMCPExecution owns MCP tool guards and dispatch intents.
-            # Cursor also emits generic preToolUse for the same physical MCP call.
             generic_mcp = client == 'cursor' and raw.get('hook_event_name') == 'preToolUse' and (
                 str(raw.get('tool_name', '')).startswith('MCP:')
                 or str(value.get('tool_name', '')).startswith('mcp__')
@@ -177,7 +174,6 @@ def handle(client: str, raw: dict) -> dict:
                 result = pre.evaluate(value)
             return response(client, event, result)
         if event == 'PostToolUse':
-            # Cursor's MCP-specific callback carries the authoritative server identity and result.
             generic_mcp = client == 'cursor' and raw.get('hook_event_name') == 'postToolUse' and (
                 str(raw.get('tool_name', '')).startswith('MCP:')
                 or str(value.get('tool_name', '')).startswith('mcp__'))

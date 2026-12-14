@@ -1,5 +1,3 @@
-"""Build Nexus release entries from explicit case IDs and a committed script tree."""
-
 import argparse
 import csv
 import hashlib

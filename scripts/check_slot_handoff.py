@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Scout ↔ Nexus slot receipt and restart contract; run with MinoNexus/.venv/bin/python."""
 import asyncio
 from dataclasses import replace
 import json
@@ -17,11 +16,10 @@ from uuid import uuid4
 async def check(directory):
     repos = Path(__file__).resolve().parents[2]
     sys.path[:0] = [str(repos / "MinoNexus"), str(repos / "MinoScout")]
-    # CI installs both wheels together. Local siblings keep separate Python environments.
     scout_env = repos / "MinoScout" / ".venv"
     if scout_env.is_dir():
         sys.path.append(sysconfig.get_path("platlib", vars={"base": str(scout_env), "platbase": str(scout_env)}))
-    import mino_nexus.startup  # registers the disposable database bootstrap
+    import mino_nexus.startup
     from pydantic import ValidationError
     from mino_nexus.api.rCaseRunner import RunRequest
     from mino_nexus.api.rForward import forward_resolve, RouterBody
@@ -111,7 +109,7 @@ async def check(directory):
         assert slot.read_slot_status()["registered"]
 
     reg.heartbeat(heartbeat("online"), send=conn.request)
-    assert not lookup()["dispatch_ready"]  # A heartbeat is not the slot receipt.
+    assert not lookup()["dispatch_ready"]
     await beat("online")
     assert reg.resolve_pool(["virtual"], owner_user_id=owner)[0]["sn"] == sn
     assert lookup()["dispatch_ready"]
@@ -122,7 +120,7 @@ async def check(directory):
     await beat("draining")
     drain = captured[-1]
     assert slot.wait_for_drain(timeout_sec=0, drain_request_id="request-a")["drained"]
-    reg.heartbeat(heartbeat("online"), send=conn.request)  # delayed heartbeat before drain
+    reg.heartbeat(heartbeat("online"), send=conn.request)
     assert reg.resolve(sn)[0] is None and reg.resolve_inflight(sn)[0] is live
     from mino_nexus.runtime.run_context import build_run_context
     assert build_run_context(sn, inflight=True).node_id == node_id
@@ -138,7 +136,6 @@ async def check(directory):
                                         "state_seq": drain.params["state_seq"] + 1})
     rejected = (await wire(S.MsgType.EXECUTE, unrelated, timeout=2)).payload
     assert rejected.error == "slot_drain_request_mismatch" and live.draining
-    # A delayed duplicate receipt cannot undo a later resume.
     pending = asyncio.create_task(asyncio.to_thread(slot.resume_slot, drain_request_id="request-a", timeout_sec=4))
     async with asyncio.timeout(2):
         while slot.is_draining():
@@ -180,7 +177,7 @@ async def check(directory):
         raise AssertionError("a delayed snapshot lowered the durable generation")
     recovered, _ = restarted.register_connection(next_reg, conn.request, owner_user_id=owner)
     assert not recovered.pending_stale_sns and restarted.resolve(sn)[0] is None
-    assert restarted.resolve_inflight(sn)[0] is recovered  # new socket requires a new readiness ACK
+    assert restarted.resolve_inflight(sn)[0] is recovered
     for args in ({"sn": sn}, {"sns": [sn]}):
         try:
             RunRequest(pool_tags=["android"], **args)

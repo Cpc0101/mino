@@ -1,4 +1,3 @@
-"""Exercise state transitions without a client installation, clock or filesystem."""
 from copy import deepcopy
 import json
 from pathlib import Path

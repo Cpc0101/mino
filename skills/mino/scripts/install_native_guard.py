@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Install native Cursor/Claude callbacks without changing unrelated settings."""
 from __future__ import annotations
 
 import argparse

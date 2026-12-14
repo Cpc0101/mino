@@ -1,7 +1,3 @@
-"""Regression coverage for the seven 0.1.47 early-stop audit gaps.
-
-Fixtures execute installed hook copies, never business workflows or devices.
-"""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor

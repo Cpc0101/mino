@@ -1,4 +1,3 @@
-"""Offline source delivery contracts; no provider invocation."""
 import copy
 import hashlib
 import importlib.util

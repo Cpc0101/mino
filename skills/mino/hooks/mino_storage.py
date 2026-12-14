@@ -1,4 +1,3 @@
-"""File-backed hook state. All callers supply the installation directory."""
 from __future__ import annotations
 
 import hashlib
@@ -42,7 +41,6 @@ def ledger_file(session_id: str, base: Path) -> Path | None:
 
 
 def archive_path(path: Path, workflow_id: str, task_id: str = "") -> Path:
-    """Keep the existing workflow archive layout; unbound boards use a separate namespace."""
     identity = workflow_id or task_id
     if not identity:
         raise ValueError("An archive requires a workflow or board identity")
@@ -90,7 +88,6 @@ def atomic_write(path: Path, payload: dict, mode: int = 0o600) -> None:
 
 @contextmanager
 def session_transaction(session_id: str, base: Path, *, timeout: float | None = STATE_LOCK_TIMEOUT_SECONDS):
-    """Serialize marker, ledger and discovery read-modify-write across processes."""
     key = session_key(session_id)
     if key is None:
         raise ValueError("Invalid session_id")
@@ -186,7 +183,6 @@ def _ledger_is_prunable(ledger: dict) -> bool:
 
 def prune_hook_state(base: Path, *, now: float | None = None,
                      force: bool = False, max_files: int = STATE_PRUNE_MAX_FILES) -> int:
-    """Prune only expired managed caches and old, fully delivered ledgers."""
     root = base.resolve()
     now = time.time() if now is None else float(now)
     runs = root / "mino-test-runs"
@@ -263,7 +259,6 @@ HOOK_ERROR_LOG_MAX_BYTES = 65536
 
 
 def log_hook_error(hook_name: str, exc: BaseException, *, stage: str = "", base: Path) -> None:
-    """Append a bounded, redacted single-line diagnostic entry without failing the hook."""
     try:
         directory = base
         directory.mkdir(parents=True, exist_ok=True)
@@ -291,10 +286,8 @@ def log_hook_error(hook_name: str, exc: BaseException, *, stage: str = "", base:
         return
 
 
-
 @contextmanager
 def batch_ledger(session_id: str, base: Path):
-    """Flush a session's pending observations once, even on an observer exception."""
     with session_transaction(session_id, base):
         path = ledger_file(session_id, base)
         if not hasattr(_HELD_LOCKS, "batches"):

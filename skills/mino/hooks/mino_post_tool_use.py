@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Record Mino workflow continuation state and auto-bind explicit formal QA writes."""
 from __future__ import annotations
 
 import json

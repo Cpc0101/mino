@@ -1,4 +1,3 @@
-"""Export reviewed workspace deltas without publishing or changing installed services."""
 from __future__ import annotations
 import argparse
 import hashlib
@@ -50,7 +49,6 @@ def main(output):
                 data = source.read_bytes()
                 z.writestr(p, data)
                 entries.append({'path': p, 'sha256': digest(data), 'untracked': p in untracked})
-        # Reopen and hash every archived file; untracked modules are explicit.
         with zipfile.ZipFile(output / zip_name) as z:
             for entry in entries:
                 if not entry.get('deleted'):

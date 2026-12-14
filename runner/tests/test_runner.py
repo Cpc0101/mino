@@ -465,8 +465,6 @@ sys.exit(7)
         self.assertTrue(stopped(pid))
 
     def socketpair_http(self, handler):
-        # Sandboxed hosts may deny TCP bind. Only replace the connection
-        # transport, still parsing actual HTTP requests in http.server.
         def connect(connection):
             address = (connection.host, connection.port)
             client, server = socket.socketpair()
@@ -797,7 +795,6 @@ assert cli.parts[-4:] == ('node_modules','@playwright','test','cli.js')
             },
         )
 
-        # Verify appium_session strips node prefix before setting appium:udid and yields mobile env vars.
         executable(self.root/'appium', 'import time; time.sleep(60)')
         scenarios = [
             ('ios', 'local:C6F1BAD9-BBBB', 'C6F1BAD9-BBBB', 'IOS_UDID'),
@@ -821,7 +818,6 @@ assert cli.parts[-4:] == ('node_modules','@playwright','test','cli.js')
                         if platform == 'ios':
                             self.assertEqual(extra['SIMULATOR_UDID'], expected_udid)
 
-        # Verify end-to-end child process receives normalized mobile env vars from executor.
         inspector = self.root / 'inspect_env'
         executable(inspector, """
 import json, os, sys
@@ -946,7 +942,6 @@ else:
             self.assertTrue(info['drivers']['none'])
             self.assertEqual(info['screenshot_tool'], 'screencapture')
 
-            # Auto-resolution on macOS with mac2 installed
             self.assertEqual(resolve_desktop_driver('auto', 'com.apple.TextEdit', probe=info), 'mac2')
             self.assertEqual(resolve_desktop_driver('auto', '/Applications/Calculator.app', probe=info), 'mac2')
             self.assertEqual(
@@ -966,7 +961,6 @@ else:
             self.assertEqual(resolve_desktop_driver('auto', str(electron_bundle), probe=info), 'electron')
             self.assertEqual(resolve_desktop_driver('auto', None, probe=info), 'electron')
 
-        # Linux headless vs X11/Wayland
         executable(self.root / 'scrot', "print('ok')")
         with (
             patch('mino_runner.desktop_session.detect_desktop_os', return_value='linux'),
@@ -984,7 +978,6 @@ else:
             self.assertTrue(x11['ready'])
             self.assertEqual(resolve_desktop_driver('auto', '/usr/bin/app', probe=x11), 'electron')
 
-        # Windows driver detection and resolution
         (appium_home / 'node_modules' / 'appium-windows-driver').mkdir(parents=True)
         executable(self.root / 'powershell', "print('ok')")
         with (
@@ -999,7 +992,6 @@ else:
             self.assertEqual(resolve_desktop_driver('auto', r'C:\Program Files\Demo\demo.exe', probe=win), 'windows')
             self.assertEqual(resolve_desktop_driver('auto', None, probe=win), 'electron')
 
-        # Explicit driver validation & error cases
         mac_no_appium = {'os': 'macos', 'appium': False, 'drivers': {'electron': True, 'mac2': False, 'windows': False, 'none': True}}
         mac_with_appium = {'os': 'macos', 'appium': True, 'drivers': {'electron': True, 'mac2': True, 'windows': False, 'none': True}}
         win_no_appium = {'os': 'windows', 'appium': False, 'drivers': {'electron': True, 'mac2': False, 'windows': False, 'none': True}}
@@ -1040,7 +1032,6 @@ else:
             self.assertEqual(env_bundle_only['MINO_BUNDLE_ID'], 'com.demo.only')
             self.assertNotIn('MINO_APP_PATH', env_bundle_only)
 
-        # electron / none sessions yield immediately without launching Appium
         with patch('mino_runner.desktop_session.subprocess.Popen') as popen:
             with desktop_session('electron', '/Applications/MyApp.app', None) as extra:
                 self.assertEqual(extra['MINO_PLATFORM'], 'desktop')
@@ -1052,7 +1043,6 @@ else:
                 self.assertNotIn('APPIUM_SESSION_URL', extra)
             popen.assert_not_called()
 
-        # mac2 session starts isolated Appium, sends Mac2 caps, cleans up session + process
         executable(self.root / 'appium', 'import time; time.sleep(60)')
         with (
             patch('mino_runner.desktop_session.detect_desktop_os', return_value='macos'),
@@ -1080,7 +1070,6 @@ else:
                 self.assertEqual(extra['APPIUM_SESSION_URL'], 'http://127.0.0.1:23457/session/mac-2')
             self.assertEqual(req.call_args.args[:2], ('DELETE', 'http://127.0.0.1:23457/session/mac-2'))
 
-        # windows session sends Windows caps
         with (
             patch('mino_runner.desktop_session.detect_desktop_os', return_value='windows'),
             patch.dict(os.environ, self.env),
@@ -1151,7 +1140,6 @@ Path(os.environ['MINO_RECEIPT_PATH']).write_text(json.dumps({'tests': [{
 }]}))
 sys.exit(int(failed))
 """)
-        # 1. Passing desktop run forwards all MINO_DESKTOP_* env vars and does not capture fallback screenshot
         (self.root / 'desk_mode').write_text('passed')
         with patch('mino_runner.executor.capture_desktop_screenshot') as shot:
             res_pass = self.in_process(
@@ -1172,7 +1160,6 @@ sys.exit(int(failed))
         self.assertEqual(observed['MINO_DESKTOP_DRIVER'], 'electron')
         self.assertEqual(observed['MINO_DEVICE_SN'], 'desktop-1')
 
-        # 2. Failed desktop run without PNG triggers capture_desktop_screenshot once and attaches desktop-failure.png
         (self.root / 'desk_mode').write_text('failed_no_shot')
         fake_png = b'\x89PNG\r\n\x1a\nFAKE_DESKTOP_SHOT'
 
@@ -1196,7 +1183,6 @@ sys.exit(int(failed))
         self.assertEqual(Path(artifacts[0]['path']).read_bytes(), fake_png)
         self.assertEqual(artifacts[0]['sha256'], hashlib.sha256(fake_png).hexdigest())
 
-        # 3. Failed desktop run that already has a PNG does NOT call capture_desktop_screenshot
         (self.root / 'desk_mode').write_text('failed_with_shot')
         with patch('mino_runner.executor.capture_desktop_screenshot') as shot:
             res_has_shot = self.in_process(
@@ -1208,7 +1194,6 @@ sys.exit(int(failed))
             shot.assert_not_called()
         self.assertEqual([a['name'] for a in res_has_shot['cases'][0]['artifacts']], ['existing.png'])
 
-        # 4. Direct test of capture_desktop_screenshot helper with fake screencapture binary
         executable(self.root / 'screencapture', """
 import sys
 from pathlib import Path

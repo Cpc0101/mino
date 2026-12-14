@@ -172,7 +172,6 @@ class NativeGuardTests(unittest.TestCase):
         self.install('cursor')
         self.hook('beforeSubmitPrompt', prompt='QA')
         self.activate()
-        # The actual Cursor callbacks do not require a tool_call_id.
         for reverse in (False, True):
             args = {'client_request_id': 'paired-' + str(reverse),
                     'case_ids': ['1.2' if reverse else '3.4']}

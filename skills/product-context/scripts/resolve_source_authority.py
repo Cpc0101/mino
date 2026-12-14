@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Resolve reviewed, source-backed decisions; never infer semantics or test verdicts."""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +20,6 @@ def _text(value, field):
 
 
 def resolve(request: dict) -> dict:
-    """Return a decision audit for one question and its explicitly affected cases."""
     domain = request.get('domain')
     if domain not in PRIORITIES:
         raise ValueError('domain must be functional or ui; split mixed questions')
@@ -107,7 +105,6 @@ def resolve(request: dict) -> dict:
             indegrees[prior] -= 1
             if indegrees[prior] == 0:
                 ready.append(prior)
-    # Cyclic replacements do not establish an active authority order.
     if not remaining or visited != len(top_ids):
         remaining = top
     values = {json.dumps(source['value'], sort_keys=True, ensure_ascii=False, allow_nan=False)

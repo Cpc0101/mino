@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Run two real Scout debug worker fragments with a changed local flow, off-target."""
 import argparse
 from dataclasses import asdict
 import json

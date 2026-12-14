@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Publish an explicit, reviewed batch; retain all unrelated working-tree changes."""
 from __future__ import annotations
 
 import argparse
@@ -59,7 +58,6 @@ def repository_lock(common_dir):
 
 @contextmanager
 def private_index(repo):
-    """Git hooks see the candidate index; other Git writers honor index.lock."""
     index = repo / os.fsdecode(git(repo, 'rev-parse', '--git-path', 'index').rstrip(b'\n'))
     lock = index.with_name(index.name + '.lock')
     try:
@@ -71,7 +69,6 @@ def private_index(repo):
         with tempfile.TemporaryDirectory(prefix='.mino-index-', dir=index.parent) as directory:
             candidate = Path(directory) / 'index'
             if index.exists():
-                # Git detects same-timestamp worktree edits using index mtime.
                 shutil.copy2(index, candidate)
 
             def promote():
@@ -259,7 +256,6 @@ def _publish_locked(repo, paths, expected_head, message, remote, recovery_reason
             try:
                 git(repo, 'commit', '-m', prefix + message, env=env)
             except PublishError:
-                # A timed-out post-commit hook may have run after Git moved HEAD.
                 if git(repo, 'rev-parse', 'HEAD').decode().strip() != head and not git(
                         repo, 'diff', '--cached', '--name-only', '-z', env=env):
                     promote()
@@ -291,7 +287,6 @@ def _publish_locked(repo, paths, expected_head, message, remote, recovery_reason
     if remote_head != commit:
         reason = 'push_failed_local_commit_retained' if push_state == 'failed' else 'push_outcome_unknown_remote_unconfirmed' if push_state == 'unknown' else 'remote_commit_not_confirmed'
         return {**receipt, 'reason_code': reason}
-    # A commit-SHA refspec cannot set upstream during push.
     if not (branch == git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').decode().strip()
             and commit == git(repo, 'rev-parse', 'HEAD').decode().strip()):
         return {**receipt, 'published': True, 'reason_code': 'workspace_changed_after_publish'}

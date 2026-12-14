@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""从 GitHub 将 Mino 技能安装为真实目录；不创建软链，也不改动其他技能。"""
 from __future__ import annotations
 
 import argparse
@@ -21,11 +20,10 @@ SEMVER = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
 
 
 class InstallError(RuntimeError):
-    """安装源无效或安装过程无法安全完成。"""
+    pass
 
 
 def default_skill_root() -> Path:
-    """优先使用 CODEX_HOME，未设置时使用标准 Codex 技能目录。"""
     codex_home = os.environ.get("CODEX_HOME", "").strip() or "~/.codex"
     return Path(codex_home).expanduser() / "skills"
 
@@ -73,7 +71,6 @@ def _remove_path(path: Path) -> None:
 
 
 def _strip_localized_references(text: str) -> str:
-    """Remove translation links from legacy bilingual packages during installation."""
     text = re.sub(
         r"English is the maintained (?:agent )?entry; \[[^\]]+\]\([^)]*-zh\.md\) "
         r"(?:is reference only|is not an additional skill)\.",
@@ -112,8 +109,6 @@ def _commit_path(staged: Path, target: Path, backup: Path, committed: list[tuple
     if had_previous:
         backup.parent.mkdir(parents=True, exist_ok=True)
         os.replace(target, backup)
-    # Register the backup before replacing the target so rollback still knows
-    # where the original lives if the staged rename fails.
     committed.append((target, backup, had_previous))
     target.parent.mkdir(parents=True, exist_ok=True)
     os.replace(staged, target)
@@ -180,7 +175,6 @@ def _install_lock_path(root: Path) -> Path:
 
 
 def install_from_source(source: Path, root: Path, expected_version: str = "") -> dict[str, Any]:
-    """Install one release under a root-scoped cross-process transaction lock."""
     source = source.expanduser().resolve(strict=True)
     root = root.expanduser().absolute()
     if root.is_symlink():

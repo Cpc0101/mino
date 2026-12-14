@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Snapshot the exact Mino recovery state before Codex compacts the chat."""
 from __future__ import annotations
 
 import mino_events as events

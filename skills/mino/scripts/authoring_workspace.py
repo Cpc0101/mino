@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Manage isolated local Mino authoring workspaces (base bare repo + per-task git worktrees).
-
-One machine can author scripts for multiple Mino projects and concurrent tasks without
-creating ad-hoc projects or polluting business source repositories.
-"""
 from __future__ import annotations
 
 import argparse
@@ -343,7 +338,6 @@ def ensure_workspace(
         else:
             if wt_dir.exists():
                 raise WorkspaceError("worktree_path_occupied", f"目标工作区路径已被非 worktree 文件占用: {wt_dir}")
-            # Prevent branch collision if another worktree already checks out target_branch.
             for other_path, meta in existing_wts.items():
                 if meta.get("branch") == f"refs/heads/{target_branch}" and other_path != wt_dir:
                     raise WorkspaceError(

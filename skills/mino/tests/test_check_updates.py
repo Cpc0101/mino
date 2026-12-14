@@ -224,14 +224,12 @@ class CheckUpdatesTests(unittest.TestCase):
     def test_cross_session_global_ttl_cache_and_cached_only(self) -> None:
         cache_dir = self.base / "hooks"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        # Missing cache with --cached-only returns deferred without calling run_checks.
         with mock.patch.object(check_updates, "run_checks") as run_mock:
             deferred = check_updates.get_checks(1.0, session_id="s1", session_cache_dir=cache_dir, cached_only=True)
         run_mock.assert_not_called()
         self.assertEqual(deferred["maintenance"], "deferred")
         self.assertFalse(deferred["check_complete"])
 
-        # Complete check populates global TTL cache and is reused by a DIFFERENT session_id.
         sample = {"schema": 4, "checked_at": int(check_updates.time.time()), "overall_state": "current",
                   "check_complete": True, "skills": [], "scout": {"state": "current"},
                   "routing_policy": {"state": "current"}, "codex_guard": {"state": "current"},

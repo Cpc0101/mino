@@ -1,4 +1,3 @@
-"""Offline frozen work-package to Scout source binding checks."""
 import copy
 import hashlib
 import importlib.util

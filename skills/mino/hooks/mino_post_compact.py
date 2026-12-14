@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Mark the pre-compaction Mino capsule as completed; never closes the workflow."""
 from __future__ import annotations
 
 import mino_events as events

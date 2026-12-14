@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""安装可撤销的 Codex Mino hooks：Scout guard + 长任务续接。
-
-管理七个用户级 hook：
-
-- ``PreToolUse``：测试会话中阻断绕过 Scout 的 UI 工具和本地 Nexus 环境考古；
-- ``PostToolUse``：从每个 Mino MCP 响应记录 workflow 续接信封；
-- ``UserPromptSubmit``：在新消息前解除旧测试保护并提示重新分类；
-- ``Stop``：原 workflow 未完成时继续该轮，而不是只回答一句就结束；
-- ``PreCompact``：压缩前快照 workflow、检查点、缓存引用、预算与未知写；
-- ``PostCompact``：记录压缩完成，不清除未知写、不改变业务状态；
-- ``SessionStart``（仅 ``compact``）：在下一次模型请求前注入本地恢复快照。
-
-这些是软性的客户端续接，不是 Codex 管理策略级 sandbox，也不表示 Nexus 能
-自行启动 Agent。新装或修改后必须新开 Codex 会话并在 ``/hooks`` 中信任。
-"""
 from __future__ import annotations
 
 import argparse
@@ -210,7 +195,6 @@ def _scripts_current(hooks_path: Path) -> tuple[bool, list[str]]:
 
 
 def inspect_guard(hooks_path: str | Path | None = None) -> dict[str, Any]:
-    """只读检查全部 Mino hook 的事件组和脚本状态。"""
     target = default_hooks_path() if hooks_path is None else Path(hooks_path).expanduser()
     scripts = default_script_paths(target)
     result: dict[str, Any] = {
@@ -338,7 +322,6 @@ SESSION_PROFILES = {"": "testing", "testing": "testing", "execute-only": "execut
 
 
 def set_startup_session(hooks_path: Path, session_id: str, profile: str, task_id: str = '') -> dict:
-    """Explicit QA classification arms startup only; it is not a verified workflow binding."""
     if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512:
         raise ValueError('A real client session ID is required')
     if profile not in {'testing', 'execute-only'} or not isinstance(task_id, str) or len(task_id) > 128:
@@ -475,8 +458,6 @@ def _set_session(hooks_path: Path, session_id: str, active: bool, profile: str, 
         needs_fresh_checkpoint = ledger.get("session_id") != session_id or ledger.get("workflow_id") != binding
         ledger.update(session_id=session_id, workflow_id=binding)
         if profile != (ledger.get("suspended_profile") or saved_profile):
-            # A mode-specific preview must not suppress the corrected workflow's
-            # continuation. Source, ordering, run IDs and unknown writes survive.
             ledger["execution_checkpoint"] = False
         payload = {"session_id": session_id, "expires_at": time.time() + 86400, "profile": profile}
         bound_task = task_id or (saved_task if not new_binding or promoting_startup else "")

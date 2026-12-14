@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Execute auth-gate reference cases without UI, credentials, or cloud writes."""
 import importlib.util
 from pathlib import Path
 import sys

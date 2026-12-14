@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Validate an explicitly supplied machine-read source and add its canonical SHA256."""
 import argparse
 import hashlib
 import json

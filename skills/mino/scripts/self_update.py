@@ -1,4 +1,3 @@
-"""Execute scoped, previously authorized Mino maintenance and verify its result."""
 from __future__ import annotations
 
 import argparse
@@ -114,9 +113,7 @@ def poll_local(action: dict, wait_seconds: float) -> dict:
         time.sleep(min(2, max(0, end - time.monotonic())))
 
 
-
 def reconcile_local(receipt_path):
-    """Observe one manually repaired stopped-node update without resubmitting it."""
     receipt = policy.read_document(receipt_path)
     original = receipt.get('scout_operation') or {}
     if original.get('state') != 'needs_operator' or original.get('transport') != 'cli':
@@ -139,7 +136,6 @@ def reconcile_local(receipt_path):
 
 
 def expired_recovery(previous: dict, approved: dict, schema: dict | None) -> tuple[dict | None, str]:
-    """Build one CAS recovery from an original, confirmed pre-dispatch receipt."""
     if approved.get('enabled') is not True or approved.get('scout') is not True:
         return None, 'Original Scout update authorization is no longer active'
     observed = previous.get('confirmed_receipt')
@@ -178,7 +174,6 @@ def expired_recovery(previous: dict, approved: dict, schema: dict | None) -> tup
 
 
 def _can_supersede_expired(previous: dict | None, scout: dict | None) -> bool:
-    """Archive a confirmed never-dispatched expired operation only when a newer target release exists."""
     if not (isinstance(previous, dict) and isinstance(scout, dict)):
         return False
     if previous.get('state') != 'expired':
@@ -244,7 +239,6 @@ def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path,
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
             receipt['actions'].append({'id': 'skills', 'state': 'failed', 'reason': str(exc)})
 
-    # A fresh interpreter inspects the new hook sources after replacing skills.
     fresh = command_json([sys.executable, str(Path(__file__).with_name('check_updates.py')), '--json', '--refresh'], 90) if changed else checks
     for action in policy.authorize(fresh, approved)['automatic_actions']:
         if action['kind'] not in {'install_routing_policy', 'install_codex_guard'}:
@@ -335,7 +329,6 @@ def _run_maintenance_locked(checks: dict, approved: dict, receipt_path: Path,
 
 
 def finish_local_wait(receipt_path, receipt, approved, wait_seconds):
-    """Observe outside the mutation lock; commit only against the operation we read."""
     original = receipt.get('scout_operation') or {}
     if (wait_seconds <= 0 or original.get('transport') != 'cli' or not original.get('next_command')
             or original.get('state') in TERMINAL | {'not_found'}):
@@ -344,7 +337,6 @@ def finish_local_wait(receipt_path, receipt, approved, wait_seconds):
     if not executable:
         raise ValueError('Scout CLI unavailable; keep the original operation')
     result = poll_local({**original, 'command': [executable]}, wait_seconds)
-    # Successful running verification still requires a fresh component preflight.
     verified = result['state'] == 'succeeded'
     if verified:
         checks = command_json([sys.executable, str(Path(__file__).with_name('check_updates.py')),

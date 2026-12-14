@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Continue a finished turn while its original Mino workflow is still open."""
 from __future__ import annotations
 
 import mino_events as events

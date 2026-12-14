@@ -1,5 +1,3 @@
-"""Select specs and reconcile Playwright events with the requested cases."""
-
 from contextlib import nullcontext
 import json
 from math import isfinite

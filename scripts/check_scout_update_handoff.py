@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Cross-repository fixed-update handoff; real codecs, handlers and stores, no socket or installer."""
 import asyncio
 import os
 from pathlib import Path
@@ -30,7 +29,7 @@ async def crash_during_submit(root, generation):
 
     async def cut_before_send(target, action, opid, params):
         assert target is live and (action, opid, params) == ("submit", OP, PARAMS)
-        os._exit(CRASH_EXIT)  # No finally blocks, DB disposal, or outbound install.
+        os._exit(CRASH_EXIT)
 
     with patch.object(node_registry, "get_registry", return_value=registry), \
          patch.object(updates, "_send", new=cut_before_send):
@@ -93,7 +92,6 @@ async def check(root):
         pending = updates.get(node, op, owner=owner)
         assert pending["can_reconcile_unstarted"] and pending["update_hold"] and not fixed_update.read(op)
 
-        # A pre-upgrade needs_operator row has no structured missing-receipt reason.
         with session_scope(immediate=True) as db:
             row = db.get(ScoutUpdate, op)
             row.result = {k: v for k, v in row.result.items() if k != "reason_code"}
@@ -101,8 +99,6 @@ async def check(root):
         await updates.reconcile_operator_receipt(node, op, owner)
         assert updates.get(node, op, owner=owner)["can_reconcile_unstarted"] and not fixed_update.read(op)
 
-        # Force a connection replacement after Scout signed the fence but before
-        # the Nexus writer committed it. The stale result must not release a slot.
         persist = updates._persist_reply
         successor = SimpleNamespace(**{**vars(live), "node_connection_generation": "next-connection"})
 

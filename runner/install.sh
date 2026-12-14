@@ -1,14 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-line installer for mino-runner (CCG Fabric Playwright/Appium CLI executor).
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/Cpc0101/mino/main/runner/install.sh | bash
-# Optional env overrides:
-#   MINO_RUNNER_VERSION  Pin a specific release version (e.g. 0.1.0)
-#   MINO_RUNNER_SPEC     Install an explicit wheel URL, local path, or PEP 508 spec
-#   MINO_RUNNER_REPO     GitHub owner/repo (default: Cpc0101/mino)
-#   MINO_RUNNER_NO_CHECK Set to 1 to skip the post-install `mino-runner check --json`
 
 REPO="${MINO_RUNNER_REPO:-Cpc0101/mino}"
 VERSION="${MINO_RUNNER_VERSION:-}"

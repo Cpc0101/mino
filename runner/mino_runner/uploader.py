@@ -1,5 +1,3 @@
-"""Stream direct or multipart uploads, or preserve artifacts outside the checkout."""
-
 import hashlib
 from http.client import HTTPException
 from io import BytesIO
@@ -15,7 +13,6 @@ from uuid import uuid4
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    # A redirect could forward credentials or turn a POST into a GET.
     def redirect_request(self, *args):
         return None
 

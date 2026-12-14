@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""在临时目录核对路由安装和显式测试会话 guard，不改用户配置。"""
 from __future__ import annotations
 
 import hashlib

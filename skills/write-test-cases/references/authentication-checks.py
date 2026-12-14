@@ -1,4 +1,3 @@
-"""Pure auth gates; the caller supplies source-verified identity and Scout callbacks."""
 from dataclasses import dataclass
 import hashlib
 import hmac
@@ -62,7 +61,6 @@ def classify_identity(*, response_received, authenticated, actual_hash, expected
 
 
 def ensure_identity(*, read_identity, reset_context, login_once, note, can_reset):
-    """Check before login; reset only a proven wrong identity; never retry issuance."""
     sample = read_identity()
     note(sample)
     if sample.state == 'authenticated':

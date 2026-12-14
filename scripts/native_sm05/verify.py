@@ -1,5 +1,3 @@
-"""Local development smoke: real Git/Chromium/SQLite; simulated node catalog and wire."""
-
 import json
 import os
 import secrets
@@ -255,7 +253,6 @@ def serve(folder):
 def review(folder, port):
     cc = base / "cc-mobile"
     binary = Path(folder) / "review"
-    # Go internal imports require the build source under the CCG module.
     with tempfile.TemporaryDirectory(dir=cc, prefix="sm05-review-") as temp:
         entry = Path(temp) / "review.go"
         entry.write_text(GATEWAY)

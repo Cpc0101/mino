@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Session binding and orchestration for Mino client hooks.
-
-Installed next to the event hooks under ``$CODEX_HOME/hooks``. Hooks are soft
-client-side continuation: they keep an already-started Mino test workflow
-within an explicitly classified testing turn. A new user message detaches
-that turn before reclassification. They never claim Nexus runs an agent itself.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -47,7 +40,6 @@ from mino_receipts import (
     find_task_view, response_objects, schema_changed, successful_agent_task,
 )
 
-# Dependency order is shared by the installer and the discovery cache fingerprint.
 RUNTIME_FILES = (
     "mino_receipts.py", "mino_dispatch.py", "mino_storage.py", "mino_limits.py",
     "mino_context.py", "mino_binding.py", "mino_workflow.py", "mino_stop.py",
@@ -121,7 +113,6 @@ def session_locked(function):
 
 
 def effective_tool(payload: dict) -> dict:
-    """Unwrap the static MCP gateway before client-side routing checks."""
     if payload.get("tool_name") != "mcp__mino__tool_invoke":
         return payload
     args = payload.get("tool_input")
@@ -234,8 +225,6 @@ def record_success(session_id: str, payload: dict) -> None:
 
 
 def shared_cooldown_path(scope):
-    # All Mino calls in this client installation route to the configured Nexus.
-    # Persist only a transport deadline, never account/board/task identities.
     return hooks_dir() / "mino-mcp-cooldowns" / (scope + ".json")
 
 
@@ -273,7 +262,6 @@ def record_rate_limit(session_id: str, payload: dict) -> dict | None:
 
 
 def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
-    """Return only the explicitly bound local checkpoint and cache references."""
     path = ledger_file(session_id, base)
     if path is None:
         raise ValueError("Invalid session ID")
@@ -296,7 +284,6 @@ def compact_agent_context(session_id: str, base: Path | None = None) -> dict:
 @session_locked
 def capture_compact_capsule(session_id: str, payload: dict, base: Path | None = None,
                             completed: bool = False) -> dict:
-    """Persist the exact compact-time snapshot before Codex drops context."""
     path = ledger_file(session_id, base)
     if path is None or not path.exists():
         return {}
@@ -323,13 +310,11 @@ def capture_compact_capsule(session_id: str, payload: dict, base: Path | None = 
 
 
 def compaction_recovery_context(session_id: str, base: Path | None = None) -> str:
-    """Bounded post-compaction model instruction; never a business verdict."""
     return recovery_prompt(session_id, compact_agent_context(session_id, base))
 
 
 @session_locked
 def record_dispatch_intent(session_id: str, payload: dict) -> None:
-    """Persist before sending: transport failures can omit PostToolUse entirely."""
     if not marker_active(session_id):
         return
     payload = effective_tool(payload)
@@ -421,8 +406,6 @@ def auto_bind_from_write_tool(session_id: str, payload: dict) -> bool:
     owner = ledger.get("agent_task_id") or ""
     workflow_id = target.get("workflow_id", "")
     task_id = target.get("agent_task_id", "")
-    # Preserve unresolved writes before switching; a task-only binding must not
-    # inherit the last workflow's delivery or execution state.
     if (previous and previous != workflow_id) or (owner and task_id and owner != task_id):
         path = ledger_path(session_id)
         atomic_write(storage.archive_path(path, previous, owner), ledger)
@@ -475,7 +458,6 @@ def record_execution_view(session_id: str, query: dict, view: dict) -> None:
 
 @session_locked
 def update_from_response(session_id: str, envelope: dict) -> dict:
-    """Apply a generic continuation only to its active workflow."""
     ledger = read_ledger(session_id)
     now = time.time()
     marker = _active_marker(session_id, ledger, now)
@@ -534,7 +516,6 @@ def record_continuation(session_id: str) -> dict:
 
 
 def discovery_identity(payload: dict) -> str:
-    """Normalize stable discovery purposes independently of request formatting."""
     payload = effective_tool(payload)
     name, args = payload.get('tool_name'), payload.get('tool_input')
     if not isinstance(args, dict):

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Read/update explicitly bound Agent work checkpoints, without cloud operations."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +11,6 @@ from install_codex_guard import _STATE as state, default_script_path
 
 
 def validate_ui_path(path: dict) -> None:
-    """Require runtime evidence for each validated path edge, not design labels."""
     if not isinstance(path, dict) or set(path) != {"source_ref", "steps"}:
         raise ValueError("UI path needs source_ref and steps")
     if not isinstance(path["source_ref"], str) or not path["source_ref"].strip():

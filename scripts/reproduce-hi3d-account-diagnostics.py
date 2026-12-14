@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Run Nexus facet diagnostics against a disposable account store, never the live pool."""
 import argparse
 import json
 import os

@@ -1,4 +1,3 @@
-"""Decode transport envelopes without consulting session state or task storage."""
 from __future__ import annotations
 
 import json
@@ -27,7 +26,6 @@ def failed_envelope(value: dict) -> bool:
 
 
 def response_objects(value: Any, depth: int = 0, *, response_envelope: bool = False):
-    """Walk bounded envelope fields, not source text, arguments or provenance."""
     if depth > 8:
         return
     if isinstance(value, str):
@@ -71,7 +69,6 @@ def discovery_failed(value: Any, depth: int = 0) -> bool:
 
 
 def error_rows(value, depth=0, *, failed=False):
-    """Inspect only transport metadata until an error envelope is established."""
     if depth > 8:
         return
     if isinstance(value, str):
@@ -97,7 +94,6 @@ def error_rows(value, depth=0, *, failed=False):
         return
     if not isinstance(value, dict) or value.get("ok") is True:
         return
-    # A successful MCP result's text may contain arbitrary application traffic.
     if value.get("isError") is False:
         return
     failed = failed or failed_envelope(value) or any(key in value for key in
@@ -114,7 +110,6 @@ def error_rows(value, depth=0, *, failed=False):
 
 
 def dispatch_rejection(value: Any) -> str:
-    """Accept explicit pre-dispatch codes/flags, not generic HTTP or transport failure."""
     rows = list(error_rows(value))
     if any(row.get("operation_started") is True or row.get("operation_executed") is True for row in rows):
         return ""
@@ -132,7 +127,6 @@ def dispatch_rejection(value: Any) -> str:
 
 
 def execution_receipt(value: Any, depth: int = 0, *, admission: bool = False) -> dict | None:
-    """Extract explicit execution fields, ignoring transport-only success flags."""
     if depth > 8 or discovery_failed(value):
         return None
     if isinstance(value, str):
@@ -190,7 +184,6 @@ def find_task_view(value: Any, depth: int = 0) -> dict | None:
 
 
 def discovery_response(value: Any, depth: int = 0) -> dict | None:
-    """Accept explicit success envelopes, never an error's nested echoed data."""
     if depth > 8:
         return None
     if isinstance(value, str):
@@ -242,7 +235,6 @@ _STARTUP_FIELDS = ("data", "result", "structuredContent", "content", "text")
 
 def _successful_results(value: Any, success: bool, depth: int, *, accept_http: bool,
                         fields: tuple[str, ...] = _RESULT_FIELDS):
-    """Carry success only down this result branch; never into a sibling or an error."""
     if depth > 8:
         return
     if isinstance(value, str):
@@ -294,7 +286,6 @@ def find_report_receipt(value: Any, success: bool = False, depth: int = 0) -> di
 
 
 def _workflow_views(value: Any, depth: int):
-    """Legacy workflow views can be embedded outside the standard result fields."""
     if depth > 8:
         return
     if isinstance(value, str):

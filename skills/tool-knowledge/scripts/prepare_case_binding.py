@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Generate a native CASE_SOURCE literal from one complete, frozen work package."""
 import argparse
 import hashlib
 import json
