@@ -112,6 +112,21 @@ class SkillDocsTests(unittest.TestCase):
                 with self.subTest(skill=skill, literal=literal):
                     self.assertIn(literal, text)
 
+    def test_desktop_automation_documented_across_core_skills(self):
+        expectations = {
+            "overview": ("local:desktop-1", "--platform desktop", "_electron", "--app-path", "--desktop-driver", "live screen-cast"),
+            "onboarding": ("platforms.desktop", "local:desktop-1", "_electron", "appium-mac2-driver", "appium-windows-driver", "live screen-cast"),
+            "repo-config": ('platform="desktop"', "local:desktop-1", "--app-path", "--desktop-driver", "_electron", "MINO_DESKTOP_DRIVER"),
+            "write-test-cases": ('platform="desktop"', "local:desktop-1", "_electron", "--app-path", "--desktop-driver", "desktop-failure.png"),
+            "run-test-cases": ("local:desktop-1", "exclusive GUI lease", "live screen-cast", "--app-path", "--desktop-driver", "_electron"),
+            "mino": ('platform="desktop"', "local:desktop-1", "_electron", "--app-path", "--desktop-driver", "live screen-cast"),
+        }
+        for skill, required_literals in expectations.items():
+            text = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+            for literal in required_literals:
+                with self.subTest(skill=skill, literal=literal):
+                    self.assertIn(literal, text)
+
     def test_real_package_installs_english_only_without_duplicate_skills(self):
         expected = sorted(path.parent.name for path in SKILLS.glob("*/SKILL.md"))
         self.assertEqual(install_skills._skill_names(REPO), expected)

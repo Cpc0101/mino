@@ -60,7 +60,7 @@ command -v mino-runner
 mino-runner check --json
 ```
 
-Confirm `ready: true` and the target platform flags (`platforms.web`, `platforms.ios`, `platforms.android`), Playwright browser caches, `appium`/`adb`/`xcrun`, and available `simulators` match the requested target.
+Confirm `ready: true` and the target platform flags (`platforms.web`, `platforms.ios`, `platforms.android`, `platforms.desktop`), Playwright browser caches, `appium`/`adb`/`xcrun`, available `simulators`, and the `desktop` block (`os`, `ready`, `drivers` for `electron`/`mac2`/`windows`/`none`, and `screenshot_tool`) match the requested target. For macOS/Windows Desktop hosts, verify Screen Recording / Accessibility permissions for CCG live screen-cast and install `appium-mac2-driver` (macOS) or `appium-windows-driver` (Windows) only when automating native non-Electron desktop apps; Electron apps run via Playwright `_electron` without Appium.
 
 ### 4.2 Consented installation & CCG Fabric E2EE / Nexus connection
 
@@ -74,7 +74,7 @@ Ask for consent BEFORE running any installer. After approval:
 2. **Install & pair `ccg` (CCG Fabric gateway)** on the device host, configure CCG Fabric E2EE peering with the Nexus Fabric endpoint, and confirm the gateway/agent is running. Never log or commit E2EE keys or Fabric tokens.
 3. **Verify local tooling and MCP inventory**:
    - Run `mino-runner check --json` locally to verify `node`, `npm`, `git`, Playwright browsers, `appium`, `adb`, `xcrun`, and `simulators`.
-   - Call MCP `fabric_devices` to confirm the host's Web/iOS/Android targets appear online in Nexus (prefixed `<node_id>:<udid>` for multi-node routing; `mino-runner` strips the `<node_id>:` prefix automatically).
+   - Call MCP `fabric_devices` to confirm the host's Web/iOS/Android/Desktop (`local:desktop-1`, holding an exclusive GUI lease with CCG live screen-cast) targets appear online in Nexus (prefixed `<node_id>:<udid>` for multi-node routing; `mino-runner` strips the `<node_id>:` prefix automatically).
 
 ### 4.3 Legacy Scout on the device host (Compatibility only)
 

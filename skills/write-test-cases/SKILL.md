@@ -27,10 +27,11 @@ For CCG Fabric + `mino-runner` repositories (`native/` subdir by default), write
 3. **Consume normalized runtime env vars (never hardcode secrets or host paths)**:
    - Web: read `process.env.BASE_URL`.
    - Mobile (`ios` / `android`): connect via `process.env.APPIUM_SESSION_URL` (managed per run by `mino-runner`), read `process.env.APP_BUNDLE_ID`, and use normalized device IDs (`MINO_DEVICE_SN` / `DEVICE_SN` / `APPIUM_UDID`, plus `IOS_UDID` & `SIMULATOR_UDID` on iOS or `ANDROID_SERIAL` on Android — Fabric `<node_id>:` prefixes are already stripped).
+   - Desktop (`platform="desktop"`, target `local:desktop-1`): read `process.env.MINO_DESKTOP_APP` / `MINO_APP_PATH` / `MINO_BUNDLE_ID` / `MINO_DESKTOP_DRIVER` / `MINO_DESKTOP_OS`. Launch Electron apps directly with Playwright `_electron.launch({ executablePath: process.env.MINO_APP_PATH })` (`--desktop-driver electron` or `auto` without Appium), or connect native macOS/Windows specs to `process.env.APPIUM_SESSION_URL` under `--desktop-driver mac2` / `windows`. Failed desktop cases without a PNG attachment automatically capture a fallback OS screenshot (`desktop-failure.png`).
    - Keep accounts, tokens, and OTP policies in Nexus, never in Git.
 4. **Verify locally, then push a fixed 40-char Git SHA**:
-   - Run `mino-runner check --json` to confirm Node/npm/Playwright/mobile readiness.
-   - Run a local dry-run with `mino-runner run --run-id local-check --repo "$PWD" --sha "$(git rev-parse HEAD)" --platform <web|ios|android> --cases <CASE_ID>` to verify real assertions and artifacts (local dry-runs do not claim formal PASS).
+   - Run `mino-runner check --json` to confirm Node/npm/Playwright/mobile/desktop readiness.
+   - Run a local dry-run with `mino-runner run --run-id local-check --repo "$PWD" --sha "$(git rev-parse HEAD)" --platform <web|ios|android|desktop> [--app-path <path_or_bundle_id> --desktop-driver auto] --cases <CASE_ID>` to verify real assertions and artifacts (local dry-runs do not claim formal PASS).
    - Selectively commit, push, verify remote 40-char SHA, and hand off to `run-test-cases` for formal `fabric_run`.
 
 ## Author one proven path, then the next batch (Legacy Scout Python & shared rules)

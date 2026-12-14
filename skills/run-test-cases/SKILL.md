@@ -11,9 +11,9 @@ Reply in the user's language.
 
 For native Playwright/Appium repositories running on **CCG Fabric + `mino-runner` + COS Server-Proxy**, use the Nexus Fabric MCP tools as the primary formal execution and evidence path:
 
-1. **Inspect online targets**: Call `fabric_devices` to verify the target node/device (`<node_id>:<udid>` or web worker) and lease availability before dispatching. Do not guess devices or bypass Fabric with ad-hoc local commands.
+1. **Inspect online targets**: Call `fabric_devices` to verify the target node/device (`<node_id>:<udid>`, `local:desktop-1` for Desktop hosts, or web worker) and lease availability before dispatching. Desktop targets hold an exclusive GUI lease with CCG live screen-cast (one desktop run per host at a time). Do not guess devices or bypass Fabric with ad-hoc local commands.
 2. **Recover before redispatch**: Call `fabric_runs_list` (read-only) when resuming or checking for an already-admitted run so you never blindly duplicate an in-flight execution or replay unknown writes.
-3. **Dispatch fixed revision**: Call `fabric_run` once with the frozen 40-char Git SHA, explicit case IDs, target platform (`web`/`ios`/`android`), environment, and device/node target. Acceptance/queuing is **never** PASS.
+3. **Dispatch fixed revision**: Call `fabric_run` once with the frozen 40-char Git SHA, explicit case IDs, target platform (`web`/`ios`/`android`/`desktop`), environment, and device/node target (passing `--app-path` / `--desktop-driver` options for Electron `_electron` or Appium Mac2/Windows desktop apps). Acceptance/queuing is **never** PASS.
 4. **Poll status & read centralized evidence**: Call `fabric_run_status` to track progress and retrieve the final per-case statuses, real `expect(...)` assertion records, error details, centralized COS/Nexus artifact URLs (screenshots, Playwright traces, `_runner_result.json`), and the **MinoWorkbench report URL**.
 5. **Explicit cancellation**: Use `fabric_run_cancel` only when the user explicitly cancels an in-flight run. A cancellation ACK does not imply worker stop or clear unknown-write isolation.
 6. **Honest PASS/evidence rules (unchanged)**:

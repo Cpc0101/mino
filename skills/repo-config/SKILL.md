@@ -50,12 +50,13 @@ Verify host readiness before pushing or running:
 mino-runner check --json
 ```
 
-Check that `ready` is `true`, the target `platforms.<web|ios|android>` entry is `true`, Playwright browsers are installed for Web, and `appium`/`adb`/`xcrun`/`simulators` are reported for mobile targets.
+Check that `ready` is `true`, the target `platforms.<web|ios|android|desktop>` entry is `true`, Playwright browsers are installed for Web, `appium`/`adb`/`xcrun`/`simulators` are reported for mobile targets, and `desktop` reports host OS, GUI availability (`ready`), screenshot tool, and available drivers (`electron`, `mac2`, `windows`, `none`) for Desktop targets.
 
 Runtime environment variables injected by `mino-runner` (do not hardcode these in Git):
 
 - All platforms: `CI=1`, `MINO_RUN_ID`, `MINO_PLATFORM`, `BASE_URL`, `APP_BUNDLE_ID`, `DEVICE_SN`, `MINO_DEVICE_SN` (Fabric `<node_id>:` prefixes are stripped automatically while preserving `host:port` ADB TCP serials).
 - Mobile (`ios` / `android`): `APPIUM_SESSION_URL`, `APPIUM_UDID`, plus `IOS_UDID` & `SIMULATOR_UDID` (iOS) or `ANDROID_SERIAL` (Android).
+- Desktop (`platform="desktop"`, e.g. `local:desktop-1` with exclusive GUI lease & CCG live screen-cast): `--app-path` and `--desktop-driver` (`auto`/`electron`/`mac2`/`windows`/`none`) inject `MINO_PLATFORM=desktop`, `MINO_DESKTOP_OS`, `MINO_DESKTOP_DRIVER`, `MINO_DESKTOP_APP`, `MINO_APP_PATH`, `MINO_BUNDLE_ID`, and `APPIUM_SESSION_URL` when using `mac2`/`windows` (zero-overhead for Playwright `_electron` / `none`).
 
 ## Legacy Scout Python layout (Compatibility)
 

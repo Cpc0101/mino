@@ -11,8 +11,8 @@ Mino converts existing manual cases into reliable, reusable automation with sour
 
 | Component | Role | Responsibilities | Not responsible for |
 |---|---|---|---|
-| CCG Fabric (`ccg`) | Distributed device & execution plane | Hosts devices across local/remote nodes, manages device leases and job execution, provides E2EE remote screen cast | Storing business metadata, choosing test cases, or authoring scripts |
-| `mino-runner` | Stateless native Playwright/Appium CLI executor | Checks out one fixed Git revision, links cached `package-lock.json` deps, runs selected Playwright/Appium specs, emits `MINO_RUNNER_RESULT_JSON:` and uploads artifacts via presigned PUT or Nexus proxy | Running as a daemon, keeping a local run DB, or expanding business scope |
+| CCG Fabric (`ccg`) | Distributed device & execution plane | Hosts Web/iOS/Android/Desktop (`local:desktop-1`) targets across local/remote nodes, manages exclusive GUI/device leases and job execution, provides E2EE remote live screen-cast | Storing business metadata, choosing test cases, or authoring scripts |
+| `mino-runner` | Stateless native Playwright/Appium CLI executor | Checks out one fixed Git revision, links cached `package-lock.json` deps, runs selected Web, Mobile, or Desktop (`--platform desktop`, Electron `_electron` / Appium Mac2 & Windows via `--app-path` & `--desktop-driver`) specs, emits `MINO_RUNNER_RESULT_JSON:` and uploads artifacts via presigned PUT or Nexus proxy | Running as a daemon, keeping a local run DB, or expanding business scope |
 | MinoNexus | Cloud orchestration service (`https://nexus.minocc.top`) | Project/app/env/account metadata, leases, Fabric run orchestration (`fabric_*` MCP tools), centralized COS server-proxy artifact storage, and run/case status indexes | Editing scripts, direct device control, or inventing assertions |
 | MinoWorkbench | Lightweight report & asset console (`https://workbench.minocc.top`) | Displays centralized run reports, per-case assertions, COS-backed screenshots/traces, and project/env/account assets | Executing tests or altering locked evidence |
 | Agent | Conversation side | Brief → source analysis/locking → native Playwright/Appium authoring → `mino-runner check --json` → fixed-revision formal `fabric_run` → evidence-backed report | Unrequested remote repositories, guessed environments/locators, accepted-as-PASS |
@@ -24,7 +24,7 @@ Mino converts existing manual cases into reliable, reusable automation with sour
 | Work | Route |
 |---|---|
 | Nexus + Fabric control plane (primary) | Mino MCP: `fabric_devices`, `fabric_run`, `fabric_run_status`, `fabric_runs_list`, `fabric_run_cancel`, `project_list/create/script_repo_set`, `repo_apps_sync/get`, resource/env/account tools |
-| Local runner & device-host readiness | `mino-runner check --json` (Node/npm/git/Playwright browsers/`appium`/`adb`/`xcrun`/`simulators`) and `ccg` CLI |
+| Local runner & device-host readiness | `mino-runner check --json` (Node/npm/git/Playwright browsers/`appium`/`adb`/`xcrun`/`simulators`/`desktop` GUI & drivers) and `ccg` CLI |
 | Legacy Scout lifecycle/checks | `mino-scout` CLI (`status`, `probe`, `check`), plus legacy MCP `debug_case/execute`, `case_run`, `task_get`, `scout_install_token` |
 | Local file editing/commit/push | Local Git/workspace; MCP does not edit repositories |
 
@@ -47,7 +47,7 @@ Cloud orchestration uses MCP; local readiness/script validation uses CLI. Neithe
 1. Prepare project/script-repository binding/environments/apps using `onboarding` and `repo-config`.
 2. Verify device-host readiness (`mino-runner check --json`) and online Fabric inventory (`fabric_devices`).
 3. Author native Playwright/Appium specs under `native/` (with `package.json` + `package-lock.json`) and verify deterministically before selective commit/push of a fixed 40-char SHA.
-4. Dispatch formal execution via `fabric_run` with the fixed SHA, explicit case IDs, platform, environment, and target device.
+4. Dispatch formal execution via `fabric_run` with the fixed SHA, explicit case IDs, platform (`web`/`ios`/`android`/`desktop`), environment, and target device (e.g. `local:desktop-1` with exclusive GUI lease and CCG live screen-cast for Desktop runs).
 5. CCG Fabric leases the device and invokes stateless `mino-runner`, which executes the selected specs, uploads screenshots/traces/receipts to centralized COS via Nexus presign/proxy, and returns `MINO_RUNNER_RESULT_JSON:`.
 6. Agent inspects `fabric_run_status` (assertions, errors, centralized artifact URLs) and shares the Workbench report URL. Distinguish acceptance, static check, path execution, and expectation verification — only real assertions and verified evidence prove PASS.
 

@@ -14,6 +14,7 @@ import sys
 from . import uploader
 from .appium_session import normalize_device_sn
 from .cache import Cancelled, DeadlineExceeded, RunControl
+from .desktop_session import DESKTOP_DRIVERS, probe_desktop
 from .executor import execute, new_case
 
 
@@ -83,9 +84,11 @@ def readiness():
     available = any(c["browsers"] for c in caches)
     core = all(tools[n]["available"] for n in ("node", "git", "npm"))
     simulators = _list_simulators(tools["xcrun"]["path"] if tools["xcrun"]["available"] else None)
+    desktop_info = probe_desktop()
     return dict(tools=tools, playwright=dict(caches=caches, available=available),
-                simulators=simulators,
-                ready=core, platforms=dict(web=core and available, **{
+                simulators=simulators, desktop=desktop_info,
+                ready=core, platforms=dict(web=core and available,
+                    desktop=desktop_info["ready"], **{
                     p: core and tools[n]["available"] and
                     (bool(os.getenv("APPIUM_URL")) or tools["appium"]["available"])
                     for p, n in (("ios", "xcrun"), ("android", "adb"))}))
@@ -98,10 +101,12 @@ def parse_args(argv):
     run = subs.add_parser("run")
     for name in ("run-id", "repo", "sha", "cases"):
         run.add_argument("--" + name, required=True)
-    run.add_argument("--platform", required=True, choices=["web", "ios", "android"])
+    run.add_argument("--platform", required=True, choices=["web", "ios", "android", "desktop"])
     run.add_argument("--project-subdir", default="native")
     run.add_argument("--base-url")
     run.add_argument("--bundle-id")
+    run.add_argument("--app-path")
+    run.add_argument("--desktop-driver", choices=list(DESKTOP_DRIVERS), default="auto")
     run.add_argument("--device-sn", default=os.getenv("FABRIC_DEVICE_SN") or
                      os.getenv("MINO_DEVICE_SN") or os.getenv("IOS_UDID") or
                      os.getenv("SIMULATOR_UDID") or os.getenv("ANDROID_SERIAL") or
@@ -137,7 +142,7 @@ def main(argv=None):
     handlers = {s: signal.signal(s, control.cancel) for s in (signal.SIGTERM, signal.SIGINT)}
     try:
         try:
-            execute(args, result, control)
+            execute(args, result, control, app_path=args.app_path, desktop_driver=args.desktop_driver)
             control.remaining()
         except Exception as exc:
             if control.cancelled or isinstance(exc, Cancelled):

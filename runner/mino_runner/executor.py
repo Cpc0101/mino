@@ -10,6 +10,7 @@ import tempfile
 
 from .appium_session import appium_session, mobile_device_env, normalize_device_sn
 from .cache import checkout, link_dependencies, lock_digest
+from .desktop_session import capture_desktop_screenshot, desktop_session, resolve_desktop_driver
 from .uploader import collect
 
 
@@ -17,6 +18,9 @@ SAFE_ENV = (
     "PATH", "HOME", "TMPDIR", "TEMP", "USERPROFILE", "SYSTEMROOT",
     "PLAYWRIGHT_BROWSERS_PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR",
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "CI",
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS",
+    "MINO_PLATFORM", "MINO_DESKTOP_OS", "MINO_DESKTOP_APP", "MINO_APP_PATH", "MINO_DESKTOP_DRIVER",
+    "MINO_CUA_URL", "MINO_CUA_TOKEN", "MINO_CUA_SOCKET_PATH", "MINO_CUA_VERSION",
     "MINO_DEVICE_SN", "APPIUM_UDID", "IOS_UDID", "SIMULATOR_UDID", "ANDROID_SERIAL",
     "MINO_ACCOUNT_ID", "MINO_ACCOUNT_USERNAME", "MINO_ACCOUNT_EMAIL",
     "MINO_ACCOUNT_PHONE", "MINO_ACCOUNT_PASSWORD", "MINO_ACCOUNT_OTP",
@@ -152,7 +156,7 @@ def summarize_case(case, tests):
         case["status"] = "passed"
 
 
-def execute(args, result, control):
+def execute(args, result, control, app_path=None, desktop_driver="auto"):
     cache = args.cache_dir.expanduser().resolve()
     with checkout(cache, args.repo, args.sha, control) as workspace:
         project = (workspace / args.project_subdir).resolve()
@@ -188,8 +192,25 @@ def execute(args, result, control):
                 if value:
                     env[key] = value
             env.update(mobile_device_env(args.platform, device_sn))
-            session = (nullcontext({}) if args.platform == "web" else
-                       appium_session(args.platform, device_sn, args.bundle_id, control))
+            effective_app_path = app_path if app_path is not None else getattr(args, "app_path", None)
+            effective_driver = (
+                desktop_driver
+                if desktop_driver != "auto" or getattr(args, "desktop_driver", None) is None
+                else args.desktop_driver
+            )
+            if args.platform == "web":
+                session = nullcontext({})
+            elif args.platform == "desktop":
+                resolved_driver = resolve_desktop_driver(effective_driver, effective_app_path or args.bundle_id)
+                session = desktop_session(
+                    resolved_driver,
+                    effective_app_path,
+                    args.bundle_id,
+                    device_sn=device_sn,
+                    control=control,
+                )
+            else:
+                session = appium_session(args.platform, device_sn, args.bundle_id, control)
             with session as extra:
                 for key, value in extra.items():
                     if value:
@@ -205,6 +226,21 @@ def execute(args, result, control):
                     if case["status"] == "passed":
                         case["status"] = "error"
                     case["errors"].extend(errors or [f"Playwright exited {code} ({status})"])
+            fallback_shot = None
+            if args.platform == "desktop":
+                needs_fallback = any(
+                    case["status"] in ("failed", "error")
+                    and not any(a["mime"] == "image/png" for t in grouped[file] for a in t["attachments"])
+                    for file, case in selected.items()
+                )
+                if needs_fallback:
+                    fallback_shot = capture_desktop_screenshot(Path(tmp) / "desktop-failure.png")
             for file, case in selected.items():
                 attachments = [a for t in grouped[file] for a in t["attachments"]]
+                if (
+                    fallback_shot is not None
+                    and case["status"] in ("failed", "error")
+                    and not any(a["mime"] == "image/png" for a in attachments)
+                ):
+                    attachments.append(dict(name="desktop-failure.png", mime="image/png", path=str(fallback_shot)))
                 collect(case, attachments, project, args.upload_url, args.upload_token, control)

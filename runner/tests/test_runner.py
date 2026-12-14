@@ -25,6 +25,14 @@ import mino_runner
 from mino_runner.appium_session import appium_session, free_port, mobile_device_env, normalize_device_sn
 from mino_runner.cli import main, parse_args
 from mino_runner.cache import Cancelled, checkout, link_dependencies, RunControl, stop_group
+from mino_runner.desktop_session import (
+    DESKTOP_DRIVERS,
+    capture_desktop_screenshot,
+    desktop_env,
+    desktop_session,
+    probe_desktop,
+    resolve_desktop_driver,
+)
 from mino_runner.executor import REPORTER
 from mino_runner.uploader import collect
 
@@ -912,3 +920,306 @@ else:
         self.assertIn('runner-v*', workflow_text)
         self.assertIn('python -m build', workflow_text)
         self.assertIn('pytest runner/tests', workflow_text)
+
+    def test_probe_desktop_and_driver_resolution(self):
+        self.assertEqual(DESKTOP_DRIVERS, ('auto', 'cua', 'electron', 'mac2', 'windows', 'none'))
+        mac_with_cua = {'os': 'macos', 'appium': False, 'drivers': {'cua': True, 'electron': True, 'mac2': False, 'windows': False, 'none': True}}
+        self.assertEqual(resolve_desktop_driver('auto', 'com.apple.Safari', probe=mac_with_cua), 'cua')
+        self.assertEqual(resolve_desktop_driver('cua', 'com.apple.Safari', probe=mac_with_cua), 'cua')
+        self.assertEqual(resolve_desktop_driver('auto', '/tmp/project/node_modules/.bin/electron', probe=mac_with_cua), 'electron')
+        appium_home = self.root / 'appium-home'
+        (appium_home / 'node_modules' / 'appium-mac2-driver').mkdir(parents=True)
+        for name in ('node', 'appium', 'screencapture'):
+            executable(self.root / name, "print('ok')")
+
+        with (
+            patch('mino_runner.desktop_session.detect_desktop_os', return_value='macos'),
+            patch.dict(os.environ, {'PATH': str(self.root), 'APPIUM_HOME': str(appium_home)}, clear=False),
+        ):
+            info = probe_desktop()
+            self.assertEqual(info['os'], 'macos')
+            self.assertTrue(info['ready'])
+            self.assertTrue(info['appium'])
+            self.assertTrue(info['drivers']['electron'])
+            self.assertTrue(info['drivers']['mac2'])
+            self.assertFalse(info['drivers']['windows'])
+            self.assertTrue(info['drivers']['none'])
+            self.assertEqual(info['screenshot_tool'], 'screencapture')
+
+            # Auto-resolution on macOS with mac2 installed
+            self.assertEqual(resolve_desktop_driver('auto', 'com.apple.TextEdit', probe=info), 'mac2')
+            self.assertEqual(resolve_desktop_driver('auto', '/Applications/Calculator.app', probe=info), 'mac2')
+            self.assertEqual(
+                resolve_desktop_driver('auto', '/Applications/MyApp.app/Contents/MacOS/MyApp', probe=info),
+                'electron',
+            )
+            self.assertEqual(
+                resolve_desktop_driver('auto', '/tmp/project/node_modules/.bin/electron', probe=info),
+                'electron',
+            )
+            self.assertEqual(
+                resolve_desktop_driver('auto', '/Applications/Electron.app', probe=info),
+                'electron',
+            )
+            electron_bundle = self.root / 'VSCode.app'
+            (electron_bundle / 'Contents' / 'Frameworks' / 'Electron Framework.framework').mkdir(parents=True)
+            self.assertEqual(resolve_desktop_driver('auto', str(electron_bundle), probe=info), 'electron')
+            self.assertEqual(resolve_desktop_driver('auto', None, probe=info), 'electron')
+
+        # Linux headless vs X11/Wayland
+        executable(self.root / 'scrot', "print('ok')")
+        with (
+            patch('mino_runner.desktop_session.detect_desktop_os', return_value='linux'),
+            patch.dict(os.environ, {'PATH': str(self.root), 'DISPLAY': '', 'WAYLAND_DISPLAY': ''}, clear=False),
+        ):
+            headless = probe_desktop()
+            self.assertEqual(headless['os'], 'linux')
+            self.assertFalse(headless['ready'])
+            self.assertEqual(headless['screenshot_tool'], 'scrot')
+        with (
+            patch('mino_runner.desktop_session.detect_desktop_os', return_value='linux'),
+            patch.dict(os.environ, {'PATH': str(self.root), 'DISPLAY': ':99', 'WAYLAND_DISPLAY': ''}, clear=False),
+        ):
+            x11 = probe_desktop()
+            self.assertTrue(x11['ready'])
+            self.assertEqual(resolve_desktop_driver('auto', '/usr/bin/app', probe=x11), 'electron')
+
+        # Windows driver detection and resolution
+        (appium_home / 'node_modules' / 'appium-windows-driver').mkdir(parents=True)
+        executable(self.root / 'powershell', "print('ok')")
+        with (
+            patch('mino_runner.desktop_session.detect_desktop_os', return_value='windows'),
+            patch.dict(os.environ, {'PATH': str(self.root), 'APPIUM_HOME': str(appium_home)}, clear=False),
+        ):
+            win = probe_desktop()
+            self.assertEqual(win['os'], 'windows')
+            self.assertTrue(win['ready'])
+            self.assertTrue(win['drivers']['windows'])
+            self.assertEqual(win['screenshot_tool'], 'powershell')
+            self.assertEqual(resolve_desktop_driver('auto', r'C:\Program Files\Demo\demo.exe', probe=win), 'windows')
+            self.assertEqual(resolve_desktop_driver('auto', None, probe=win), 'electron')
+
+        # Explicit driver validation & error cases
+        mac_no_appium = {'os': 'macos', 'appium': False, 'drivers': {'electron': True, 'mac2': False, 'windows': False, 'none': True}}
+        mac_with_appium = {'os': 'macos', 'appium': True, 'drivers': {'electron': True, 'mac2': True, 'windows': False, 'none': True}}
+        win_no_appium = {'os': 'windows', 'appium': False, 'drivers': {'electron': True, 'mac2': False, 'windows': False, 'none': True}}
+        win_with_appium = {'os': 'windows', 'appium': True, 'drivers': {'electron': True, 'mac2': False, 'windows': True, 'none': True}}
+
+        self.assertEqual(resolve_desktop_driver('electron', 'com.apple.TextEdit', probe=mac_with_appium), 'electron')
+        self.assertEqual(resolve_desktop_driver('none', None, probe=mac_no_appium), 'none')
+        self.assertEqual(resolve_desktop_driver('mac2', 'com.apple.TextEdit', probe=mac_with_appium), 'mac2')
+        self.assertEqual(resolve_desktop_driver('windows', 'app.exe', probe=win_with_appium), 'windows')
+        self.assertEqual(resolve_desktop_driver('auto', 'com.apple.TextEdit', probe=mac_no_appium), 'electron')
+
+        with patch.dict(os.environ, {'APPIUM_URL': ''}, clear=False):
+            with self.assertRaisesRegex(RuntimeError, 'requires macOS'):
+                resolve_desktop_driver('mac2', 'com.foo.bar', probe=win_with_appium)
+            with self.assertRaisesRegex(RuntimeError, 'requires Windows'):
+                resolve_desktop_driver('windows', 'app.exe', probe=mac_with_appium)
+            with self.assertRaisesRegex(RuntimeError, 'requires Appium'):
+                resolve_desktop_driver('mac2', 'com.foo.bar', probe=mac_no_appium)
+            with self.assertRaisesRegex(RuntimeError, 'requires Appium'):
+                resolve_desktop_driver('windows', 'app.exe', probe=win_no_appium)
+            with self.assertRaisesRegex(ValueError, 'Unsupported desktop driver'):
+                resolve_desktop_driver('bogus', None, probe=mac_with_appium)
+
+    def test_desktop_env_and_session_modes(self):
+        with patch('mino_runner.desktop_session.detect_desktop_os', return_value='macos'):
+            env = desktop_env('/Applications/MyApp.app', 'com.demo.app', 'electron', device_sn='local:desktop-1')
+            self.assertEqual(env, {
+                'MINO_PLATFORM': 'desktop',
+                'MINO_DESKTOP_OS': 'macos',
+                'MINO_DESKTOP_DRIVER': 'electron',
+                'MINO_DESKTOP_APP': '/Applications/MyApp.app',
+                'MINO_APP_PATH': '/Applications/MyApp.app',
+                'MINO_BUNDLE_ID': 'com.demo.app',
+                'MINO_DEVICE_SN': 'desktop-1',
+            })
+            env_bundle_only = desktop_env(None, 'com.demo.only', 'mac2')
+            self.assertEqual(env_bundle_only['MINO_DESKTOP_APP'], 'com.demo.only')
+            self.assertEqual(env_bundle_only['MINO_BUNDLE_ID'], 'com.demo.only')
+            self.assertNotIn('MINO_APP_PATH', env_bundle_only)
+
+        # electron / none sessions yield immediately without launching Appium
+        with patch('mino_runner.desktop_session.subprocess.Popen') as popen:
+            with desktop_session('electron', '/Applications/MyApp.app', None) as extra:
+                self.assertEqual(extra['MINO_PLATFORM'], 'desktop')
+                self.assertEqual(extra['MINO_DESKTOP_DRIVER'], 'electron')
+                self.assertEqual(extra['MINO_DESKTOP_APP'], '/Applications/MyApp.app')
+                self.assertNotIn('APPIUM_SESSION_URL', extra)
+            with desktop_session('none', None, None) as extra:
+                self.assertEqual(extra['MINO_DESKTOP_DRIVER'], 'none')
+                self.assertNotIn('APPIUM_SESSION_URL', extra)
+            popen.assert_not_called()
+
+        # mac2 session starts isolated Appium, sends Mac2 caps, cleans up session + process
+        executable(self.root / 'appium', 'import time; time.sleep(60)')
+        with (
+            patch('mino_runner.desktop_session.detect_desktop_os', return_value='macos'),
+            patch.dict(os.environ, self.env),
+            patch('mino_runner.desktop_session.free_port', side_effect=[23456, 23457]),
+            patch('mino_runner.desktop_session.request',
+                  side_effect=[{'ready': True}, {'sessionId': 'mac-1'}, None,
+                               {'ready': True}, {'sessionId': 'mac-2'}, None]) as req,
+        ):
+            with desktop_session('mac2', 'com.apple.TextEdit', None, control=RunControl(5)) as extra:
+                caps = req.call_args.args[3]['capabilities']['alwaysMatch']
+                self.assertEqual(caps, {
+                    'platformName': 'Mac',
+                    'appium:automationName': 'Mac2',
+                    'appium:bundleId': 'com.apple.TextEdit',
+                })
+                self.assertEqual(extra['APPIUM_SESSION_URL'], 'http://127.0.0.1:23456/session/mac-1')
+            with desktop_session('mac2', '/Applications/Calculator.app', None, control=RunControl(5)) as extra:
+                caps = req.call_args.args[3]['capabilities']['alwaysMatch']
+                self.assertEqual(caps, {
+                    'platformName': 'Mac',
+                    'appium:automationName': 'Mac2',
+                    'appium:appPath': '/Applications/Calculator.app',
+                })
+                self.assertEqual(extra['APPIUM_SESSION_URL'], 'http://127.0.0.1:23457/session/mac-2')
+            self.assertEqual(req.call_args.args[:2], ('DELETE', 'http://127.0.0.1:23457/session/mac-2'))
+
+        # windows session sends Windows caps
+        with (
+            patch('mino_runner.desktop_session.detect_desktop_os', return_value='windows'),
+            patch.dict(os.environ, self.env),
+            patch('mino_runner.desktop_session.free_port', return_value=23458),
+            patch('mino_runner.desktop_session.request',
+                  side_effect=[{'ready': True}, {'sessionId': 'win-1'}, None]) as req,
+        ):
+            with desktop_session('windows', r'C:\Apps\Demo.exe', None, control=RunControl(5)) as extra:
+                caps = req.call_args.args[3]['capabilities']['alwaysMatch']
+                self.assertEqual(caps, {
+                    'platformName': 'Windows',
+                    'appium:automationName': 'Windows',
+                    'appium:app': r'C:\Apps\Demo.exe',
+                })
+                self.assertEqual(extra['APPIUM_SESSION_URL'], 'http://127.0.0.1:23458/session/win-1')
+
+    def test_cli_desktop_args_and_check(self):
+        parsed = parse_args([
+            'run', '--run-id', 'desk-1', '--repo', str(self.repo), '--sha', self.sha,
+            '--platform', 'desktop', '--cases', 'A',
+            '--app-path', '/Applications/Demo.app', '--desktop-driver', 'electron',
+        ])
+        self.assertEqual(parsed.platform, 'desktop')
+        self.assertEqual(parsed.app_path, '/Applications/Demo.app')
+        self.assertEqual(parsed.desktop_driver, 'electron')
+
+        parsed_default = parse_args([
+            'run', '--run-id', 'desk-2', '--repo', str(self.repo), '--sha', self.sha,
+            '--platform', 'desktop', '--cases', 'A',
+        ])
+        self.assertEqual(parsed_default.desktop_driver, 'auto')
+        self.assertIsNone(parsed_default.app_path)
+
+        for name in ('node', 'npm', 'git', 'adb', 'xcrun', 'npx'):
+            executable(self.root / name, "print('v1.2.3')")
+        (self.root / 'chromium-99').mkdir()
+        env = dict(self.env, PATH=str(self.root), PLAYWRIGHT_BROWSERS_PATH=str(self.root))
+        report = json.loads(subprocess.check_output(CLI + ['check', '--json'], env=env))
+        self.assertIn('desktop', report)
+        self.assertIn('desktop', report['platforms'])
+        self.assertEqual(report['platforms']['desktop'], report['desktop']['ready'])
+        self.assertIn(report['desktop']['os'], ('macos', 'windows', 'linux'))
+        self.assertTrue(report['desktop']['drivers']['electron'])
+        self.assertTrue(report['desktop']['drivers']['none'])
+
+    def test_desktop_execute_env_and_failure_screenshot_fallback(self):
+        desktop_spec = self.root / 'desktop_spec'
+        executable(desktop_spec, """
+import json, os, sys
+from pathlib import Path
+root = Path(__file__).parent
+mode = (root / 'desk_mode').read_text().strip()
+keys = ['MINO_PLATFORM', 'MINO_DESKTOP_OS', 'MINO_DESKTOP_APP', 'MINO_APP_PATH', 'MINO_DESKTOP_DRIVER', 'MINO_DEVICE_SN']
+(root / 'desk_env.json').write_text(json.dumps({k: os.environ.get(k) for k in keys}))
+attachments = []
+if mode == 'failed_with_shot':
+    Path('existing.png').write_bytes(b'\\x89PNG-existing')
+    attachments.append({'name': 'existing.png', 'mime': 'image/png', 'path': 'existing.png'})
+status = 'passed' if mode == 'passed' else 'failed'
+failed = status == 'failed'
+Path(os.environ['MINO_RECEIPT_PATH']).write_text(json.dumps({'tests': [{
+    'file': sys.argv[2],
+    'status': status,
+    'duration_ms': 12,
+    'assertions': [{'title': 'expect(win)', 'passed': not failed, 'line': 5, 'error': 'boom' if failed else None}],
+    'errors': ['boom'] if failed else [],
+    'attachments': attachments,
+}]}))
+sys.exit(int(failed))
+""")
+        # 1. Passing desktop run forwards all MINO_DESKTOP_* env vars and does not capture fallback screenshot
+        (self.root / 'desk_mode').write_text('passed')
+        with patch('mino_runner.executor.capture_desktop_screenshot') as shot:
+            res_pass = self.in_process(
+                '--platform', 'desktop', '--cases', 'A',
+                '--app-path', '/Applications/MyElectronApp.app',
+                '--desktop-driver', 'electron',
+                '--device-sn', 'local:desktop-1',
+                '--playwright-cmd', shlex.quote(str(desktop_spec)),
+            )
+            shot.assert_not_called()
+        self.assertEqual(res_pass['platform'], 'desktop')
+        self.assertEqual(res_pass['summary']['passed'], 1, res_pass)
+        observed = json.loads((self.root / 'desk_env.json').read_text())
+        self.assertEqual(observed['MINO_PLATFORM'], 'desktop')
+        self.assertIn(observed['MINO_DESKTOP_OS'], ('macos', 'windows', 'linux'))
+        self.assertEqual(observed['MINO_DESKTOP_APP'], '/Applications/MyElectronApp.app')
+        self.assertEqual(observed['MINO_APP_PATH'], '/Applications/MyElectronApp.app')
+        self.assertEqual(observed['MINO_DESKTOP_DRIVER'], 'electron')
+        self.assertEqual(observed['MINO_DEVICE_SN'], 'desktop-1')
+
+        # 2. Failed desktop run without PNG triggers capture_desktop_screenshot once and attaches desktop-failure.png
+        (self.root / 'desk_mode').write_text('failed_no_shot')
+        fake_png = b'\x89PNG\r\n\x1a\nFAKE_DESKTOP_SHOT'
+
+        def fake_capture(dest):
+            Path(dest).write_bytes(fake_png)
+            return Path(dest)
+
+        with patch('mino_runner.executor.capture_desktop_screenshot', side_effect=fake_capture) as shot:
+            res_fail = self.in_process(
+                '--platform', 'desktop', '--cases', 'A',
+                '--app-path', '/Applications/MyElectronApp.app',
+                '--desktop-driver', 'electron',
+                '--playwright-cmd', shlex.quote(str(desktop_spec)),
+            )
+            shot.assert_called_once()
+        self.assertEqual(res_fail['summary']['failed'], 1, res_fail)
+        artifacts = res_fail['cases'][0]['artifacts']
+        self.assertEqual(len(artifacts), 1)
+        self.assertEqual(artifacts[0]['name'], 'desktop-failure.png')
+        self.assertEqual(artifacts[0]['mime'], 'image/png')
+        self.assertEqual(Path(artifacts[0]['path']).read_bytes(), fake_png)
+        self.assertEqual(artifacts[0]['sha256'], hashlib.sha256(fake_png).hexdigest())
+
+        # 3. Failed desktop run that already has a PNG does NOT call capture_desktop_screenshot
+        (self.root / 'desk_mode').write_text('failed_with_shot')
+        with patch('mino_runner.executor.capture_desktop_screenshot') as shot:
+            res_has_shot = self.in_process(
+                '--platform', 'desktop', '--cases', 'A',
+                '--app-path', '/Applications/MyElectronApp.app',
+                '--desktop-driver', 'electron',
+                '--playwright-cmd', shlex.quote(str(desktop_spec)),
+            )
+            shot.assert_not_called()
+        self.assertEqual([a['name'] for a in res_has_shot['cases'][0]['artifacts']], ['existing.png'])
+
+        # 4. Direct test of capture_desktop_screenshot helper with fake screencapture binary
+        executable(self.root / 'screencapture', """
+import sys
+from pathlib import Path
+assert sys.argv[1] == '-x'
+Path(sys.argv[2]).write_bytes(b'\\x89PNG\\r\\n\\x1a\\nREAL_HELPER')
+""")
+        shot_dest = self.root / 'sub' / 'shot.png'
+        with (
+            patch('mino_runner.desktop_session.detect_desktop_os', return_value='macos'),
+            patch.dict(os.environ, {'PATH': str(self.root)}, clear=False),
+        ):
+            captured = capture_desktop_screenshot(shot_dest)
+            self.assertEqual(captured, shot_dest)
+            self.assertEqual(shot_dest.read_bytes(), b'\x89PNG\r\n\x1a\nREAL_HELPER')

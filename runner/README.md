@@ -30,14 +30,16 @@ python3 -m mino_runner run --run-id example --repo "$PWD" --sha "$(git rev-parse
 
 An installed package also exposes `mino-runner`. The check command reports paths
 and versions for node, npm, npx, git, appium, adb and xcrun, plus available iOS
-simulators from `xcrun simctl list devices available -j` when xcrun is present. It checks browser
+simulators from `xcrun simctl list devices available -j` when xcrun is present,
+and a `desktop` summary (host OS, GUI availability, available drivers `electron`
+/ `mac2` / `windows` / `none`, and screenshot tool). It checks browser
 directory names in `PLAYWRIGHT_BROWSERS_PATH`, `~/Library/Caches/ms-playwright`
 and `~/.cache/ms-playwright`. Top-level `ready` covers Git, Node and npm.
-Platform estimates also check browser or mobile tooling availability. These
+Platform estimates also check browser, desktop GUI, or mobile tooling availability. These
 probes do not launch a browser or validate a connected device.
 
 Run requires `--run-id`, `--repo` (URL or local path), `--sha` (40 hex digits),
-`--platform` (web, ios or android) and `--cases` (comma-separated IDs).
+`--platform` (web, ios, android, or desktop) and `--cases` (comma-separated IDs).
 Whitespace and empty entries are removed and duplicate IDs run once.
 The project defaults to `native`. Each ID must match exactly one
 `<id>.spec.ts` at the project root or anywhere below its `tests/` directory.
@@ -45,13 +47,32 @@ The project defaults to `native`. Each ID must match exactly one
 | Option | Behavior |
 | --- | --- |
 | `--base-url` | Sets `BASE_URL` |
-| `--bundle-id` | Sets `APP_BUNDLE_ID` and the corresponding mobile capability |
+| `--bundle-id` | Sets `APP_BUNDLE_ID` and the corresponding mobile/desktop capability (`MINO_BUNDLE_ID` on desktop) |
+| `--app-path` | Desktop target application path, `.app` bundle, executable, or bundle ID (`MINO_APP_PATH`, `MINO_DESKTOP_APP`) |
+| `--desktop-driver` | Desktop driver selection: `auto` (default), `electron`, `mac2`, `windows`, or `none` |
 | `--device-sn` | Normalizes Fabric `<node_id>:` prefixes (preserving raw UDIDs and `host:port` ADB TCP serials) and sets `DEVICE_SN`, `MINO_DEVICE_SN`, `APPIUM_UDID`, and `IOS_UDID`/`SIMULATOR_UDID` or `ANDROID_SERIAL`; defaults to `FABRIC_DEVICE_SN`, `MINO_DEVICE_SN`, `IOS_UDID`, `SIMULATOR_UDID`, `ANDROID_SERIAL`, then `ADB_SERIAL` |
 | `--upload-url`, `--upload-token` | Default to `MINO_UPLOAD_URL`, `MINO_UPLOAD_TOKEN` |
 | `--cache-dir` | Defaults to `~/.cache/mino-runner` |
 | `--timeout` | Positive seconds for the run, default 600. Blocking I/O and cleanup can delay return |
 | `--result-out` | Also write indented JSON, creating parent directories |
 | `--playwright-cmd` | Shell-split executable and arguments replacing `node <cached node_modules>/@playwright/test/cli.js`. No shell is started |
+
+## Desktop Automation
+
+Run Electron or native macOS/Windows desktop specs with `--platform desktop`:
+
+```sh
+python3 -m mino_runner run --run-id desk-01 --repo "$PWD" --sha "$(git rev-parse HEAD)" \
+  --platform desktop --app-path /Applications/MyApp.app --desktop-driver auto \
+  --cases DESK-01 --result-out results/desk-01.json
+```
+
+Driver resolution (`--desktop-driver`):
+- `auto` (default): selects `mac2` on macOS when `appium-mac2-driver` is installed and `--app-path` is a reverse-DNS bundle ID (`com.foo.bar`) or native `.app` bundle (not Electron), `windows` on Windows when `appium-windows-driver` / `appium-novawindows-driver` is installed and `--app-path` is provided, and otherwise defaults to `electron`.
+- `electron` / `none`: zero-overhead session passing `MINO_PLATFORM=desktop`, `MINO_DESKTOP_OS`, `MINO_DESKTOP_DRIVER`, `MINO_DESKTOP_APP`, `MINO_APP_PATH`, `MINO_BUNDLE_ID`, and `MINO_DEVICE_SN` directly to Playwright `_electron.launch(...)` or native OS scripts without starting Appium.
+- `mac2` / `windows`: starts an isolated local Appium server on a free port (or uses `APPIUM_URL`), opens a `Mac2` (`appium:bundleId` / `appium:appPath`) or `Windows` (`appium:app`) W3C session, exposes `APPIUM_SESSION_URL`, and cleans up the session and server on exit.
+
+On desktop runs, if any failed or errored case has no `image/png` attachment after execution, `mino-runner` captures a best-effort native OS desktop screenshot (`screencapture` on macOS, PowerShell on Windows, `scrot`/`import`/`gnome-screenshot` on Linux) and attaches it as `desktop-failure.png` before uploading artifacts.
 
 ## Execution
 
