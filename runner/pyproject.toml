@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mino-runner"
-version = "0.1.1"
+version = "0.1.2"
 description = "Stateless Playwright/Appium CLI executor for Mino QA on CCG Fabric"
 readme = "README.md"
 requires-python = ">=3.11"

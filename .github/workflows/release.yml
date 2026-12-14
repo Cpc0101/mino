@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: mino-skills-release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
   source:
     runs-on: ubuntu-22.04
@@ -35,10 +38,40 @@ jobs:
           PY
       - name: Validate routing contracts without installing hooks
         run: |
-          python -B skills/mino/scripts/check_routing_contract.py
-          python -B skills/mino/scripts/check_prompt_routing.py
+          set -euo pipefail
+          python -B skills/mino/scripts/check_routing_contract.py &
+          p1=$!
+          python -B skills/mino/scripts/check_prompt_routing.py &
+          p2=$!
+          wait "$p1" "$p2"
       - name: Validate captured Nexus receipt and local hook contracts
-        run: python -B -m unittest discover -s skills/mino/tests -q
+        run: |
+          python -B - <<'PY'
+          import concurrent.futures, os, pathlib, subprocess, sys
+          tests = sorted(pathlib.Path('skills/mino/tests').glob('test_*.py'))
+          assert tests, 'No skill test files found'
+          workers = min(len(tests), max(2, os.cpu_count() or 2))
+          def run_file(path):
+              proc = subprocess.run(
+                  [sys.executable, '-B', '-m', 'unittest', str(path)],
+                  capture_output=True, text=True,
+              )
+              return path.name, proc.returncode, proc.stdout, proc.stderr
+          failures = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+              for name, rc, out, err in pool.map(run_file, tests):
+                  if rc != 0:
+                      failures.append((name, rc, out, err))
+                  else:
+                      print(f'PASS {name}')
+          if failures:
+              for name, rc, out, err in failures:
+                  print(f'=== FAIL {name} (rc={rc}) ===', file=sys.stderr)
+                  if out: print(out, file=sys.stderr)
+                  if err: print(err, file=sys.stderr)
+              raise SystemExit(1)
+          print(f'All {len(tests)} skill test modules passed using {workers} workers')
+          PY
       - name: Package fixed source and distribution manifest
         run: |
           set -euo pipefail

@@ -1208,3 +1208,58 @@ Path(sys.argv[2]).write_bytes(b'\\x89PNG\\r\\n\\x1a\\nREAL_HELPER')
             captured = capture_desktop_screenshot(shot_dest)
             self.assertEqual(captured, shot_dest)
             self.assertEqual(shot_dest.read_bytes(), b'\x89PNG\r\n\x1a\nREAL_HELPER')
+
+    def test_callback_push_and_resilience(self):
+        received = []
+
+        class CallbackHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', 0))
+                body = json.loads(self.rfile.read(length))
+                received.append((self.path, self.headers.get('Authorization'), body))
+                if self.path == '/fail':
+                    self.send_response(500)
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":false}')
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(b'{"ok":true,"data":{"settled":true}}')
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), CallbackHandler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            base = f'http://127.0.0.1:{server.server_port}'
+            (self.root / 'mode').write_text('passed')
+            res = self.in_process(
+                '--platform', 'web', '--cases', 'A',
+                '--upload-token', 'cb-tok-1',
+                '--callback-url', f'{base}/cb',
+            )
+            self.assertEqual(res['summary']['passed'], 1)
+            self.assertEqual(len(received), 1)
+            path, auth, payload = received[0]
+            self.assertEqual(path, '/cb')
+            self.assertEqual(auth, 'Bearer cb-tok-1')
+            self.assertEqual(payload['status'], 'completed')
+            self.assertEqual(payload['exit_code'], 0)
+            self.assertEqual(payload['receipt']['summary']['passed'], 1)
+
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                res_fail_cb = self.in_process(
+                    '--platform', 'web', '--cases', 'A',
+                    '--upload-token', 'cb-tok-1',
+                    '--callback-url', f'{base}/fail',
+                )
+            self.assertEqual(res_fail_cb['summary']['passed'], 1)
+            self.assertIn('Runner callback push failed', err_buf.getvalue())
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)

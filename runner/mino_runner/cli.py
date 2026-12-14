@@ -111,6 +111,7 @@ def parse_args(argv):
                      os.getenv("ADB_SERIAL"))
     for key in ("url", "token"):
         run.add_argument("--upload-" + key, default=os.getenv("MINO_UPLOAD_" + key.upper()))
+    run.add_argument("--callback-url", default=os.getenv("MINO_CALLBACK_URL"))
     run.add_argument("--cache-dir", type=Path, default=Path("~/.cache/mino-runner"))
     run.add_argument("--result-out", type=Path)
     run.add_argument("--timeout", type=float, default=600)
@@ -171,7 +172,23 @@ def main(argv=None):
             except Exception as exc:
                 print(f"Runner receipt upload failed: {exc}", file=sys.stderr)
         print("MINO_RUNNER_RESULT_JSON:" + receipt, flush=True)
-        return int(result["framework_status"] != "completed" or counts["passed"] != len(cases))
+        exit_code = int(result["framework_status"] != "completed" or counts["passed"] != len(cases))
+        if args.callback_url and not control.cancelled:
+            callback_status = (
+                "cancelled" if result["framework_status"] == "cancelled"
+                else "timed_out" if result["framework_status"] == "timed_out"
+                else "completed" if exit_code == 0
+                else "failed"
+            )
+            try:
+                uploader.send_callback(
+                    args.callback_url,
+                    args.upload_token,
+                    {"status": callback_status, "exit_code": exit_code, "receipt": result},
+                )
+            except Exception as exc:
+                print(f"Runner callback push failed: {exc}", file=sys.stderr)
+        return exit_code
     finally:
         for sig, handler in handlers.items():
             signal.signal(sig, handler)

@@ -56,6 +56,20 @@ def upload_bytes(url, token, case_id, name, mime, payload, control):
         return upload(url, token, case_id, meta, stream, control)
 
 
+def send_callback(url, token, payload, timeout=15):
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    with _http.open(req, timeout=max(1.0, float(timeout))) as response:
+        if not 200 <= response.status < 300:
+            raise ValueError(f"Unexpected callback response: HTTP {response.status}")
+        result = json.load(response)
+    if result.get("ok") is not True:
+        raise ValueError(f"Callback rejected: {result.get('error', 'ok was not true')}")
+    return result.get("data")
+
+
 def upload(url, token, case_id, meta, stream, control):
     headers = {"Content-Type": "application/json"}
     fields = {key: meta[key] for key in ("name", "mime", "sha256", "size")}
